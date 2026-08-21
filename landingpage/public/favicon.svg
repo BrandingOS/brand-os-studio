@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 113.01 113.01">
+  <!-- BrandingOS logomark — 9 nodes / 1 core (geometry from logo-icon.svg).
+       Static fallback: the animated favicon (src/lib/animatedFavicon.ts)
+       replaces this at runtime; this is what no-JS, reduced-motion and
+       first-paint get. -->
+  <style>
+    circle { fill: #111113; }
+    @media (prefers-color-scheme: dark) { circle { fill: #f5f4ef; } }
+  </style>
+  <circle cx="78.34" cy="11.13" r="11.13"/>
+  <circle cx="101.88" cy="34.67" r="11.13"/>
+  <circle cx="34.68" cy="11.13" r="11.13"/>
+  <circle cx="78.34" cy="101.88" r="11.13"/>
+  <circle cx="34.68" cy="101.88" r="11.13"/>
+  <circle cx="11.13" cy="34.67" r="11.13"/>
+  <circle cx="101.88" cy="78.33" r="11.13"/>
+  <circle cx="11.13" cy="78.33" r="11.13"/>
+  <circle cx="56.51" cy="56.5" r="11.13"/>
+</svg>
