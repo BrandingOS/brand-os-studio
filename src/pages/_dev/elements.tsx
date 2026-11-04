@@ -22,6 +22,7 @@ import { CardStage } from '@/shared/editor/blocks/CardBlocks';
 import cardImage from '@/assets/illus-guidelines.webp';
 import { WIDGET_MENU_SECTION } from '@/shared/editor/blocks/insertMenu';
 import { FloatingToolbar } from '@/shared/editor/blocks/FloatingToolbar';
+import { ImageBlock, type ImageBlockApi, type ImageCrop } from '@/shared/editor/blocks/ImageBlock';
 import { TableBlock, TableToolbar, defaultTableConfig, type TableBlockApi, type TableConfig } from '@/shared/editor/blocks/TableBlock';
 import {
   ChartToolbar,
@@ -484,6 +485,10 @@ interface SandboxItem {
   x: number;
   y: number;
   w: number;
+  /** Image blocks: frame height + crop (ImageBlock's model). The block
+   *  derives h from the artwork's aspect on first load. */
+  h?: number;
+  crop?: ImageCrop;
   /** Text blocks: inline styles the floating toolbar wrote. */
   style?: Record<string, string>;
   /** Chart blocks: THEIR OWN data — what bar drags and renames write.
@@ -534,27 +539,6 @@ function chartFocusProps(type: PlaygroundType) {
   return cartesian
     ? { chartWidth: focusW, plotSize: { w: Math.round(focusW / 1.6), h: Math.round(focusH / 1.6) } }
     : { chartWidth: Math.min(560, Math.round(focusH * 0.95)) };
-}
-
-/** media:image as a REAL image, so Replace / fit / opacity from the
- *  image toolbar do what they say (owner request 2026-08-23). */
-function SandboxImage({ style }: { style?: Record<string, string> }) {
-  return (
-    <img
-      data-sandbox-image="true"
-      src={style?.__src ?? cardImage}
-      alt=""
-      draggable={false}
-      style={{
-        width: 320,
-        display: 'block',
-        borderRadius: 12,
-        height: style?.objectFit && style.objectFit !== 'fill' ? 220 : undefined,
-        objectFit: (style?.objectFit as CSSProperties['objectFit']) ?? undefined,
-        opacity: style?.opacity ? Number(style.opacity) : undefined,
-      }}
-    />
-  );
 }
 
 function SandboxText({ kind, extra }: { kind: string; extra?: Record<string, string> }) {
@@ -652,12 +636,18 @@ function sandboxWidget(
 
 const SBX_PAD = 14;
 
+/** An image block carries no padding ring — the selection has to sit ON
+ *  the artwork's edge (owner request 2026-08-31). Text keeps the ring:
+ *  there the padding IS the drag affordance around the words. */
+const padOf = (widget: string) => (widget === 'media:image' ? 0 : SBX_PAD);
+
 /** One block on the sandbox canvas — the SelectableChartBlock manners
  *  (drag anywhere to move, invisible corner zones to resize, scale keeps
  *  proportions) with selection owned by the canvas. */
 function SandboxBlock({
   item,
   baseW,
+  pad = SBX_PAD,
   selected,
   onSelect,
   onChange,
@@ -666,6 +656,9 @@ function SandboxBlock({
 }: {
   item: SandboxItem;
   baseW: number;
+  /** Padding ring around the content — 0 for media, where the selection
+   *  must hug the artwork exactly. */
+  pad?: number;
   selected: boolean;
   onSelect: () => void;
   onChange: (patch: Partial<SandboxItem>) => void;
@@ -684,8 +677,8 @@ function SandboxBlock({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const scale = Math.max(0.15, (item.w - SBX_PAD * 2) / baseW);
-  const blockH = innerH * scale + SBX_PAD * 2;
+  const scale = Math.max(0.15, (item.w - pad * 2) / baseW);
+  const blockH = innerH * scale + pad * 2;
 
   const startMove = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -758,9 +751,12 @@ function SandboxBlock({
         top: item.y,
         width: item.w,
         height: innerH ? blockH : undefined,
-        padding: SBX_PAD,
-        border: `1.5px solid ${selected ? SELECTION_COLOR : 'transparent'}`,
-        borderRadius: 4,
+        padding: pad,
+        // Outline, not border: it takes no layout space, so a pad-0 media
+        // block fills its box exactly and the ring sits ON the artwork.
+        outline: selected ? `1.5px solid ${SELECTION_COLOR}` : 'none',
+        outlineOffset: 0,
+        borderRadius: pad === 0 ? 12 : 4,
         cursor: 'move',
         userSelect: 'none',
       }}
@@ -894,7 +890,7 @@ export function CanvasSandbox({
           widget: s.widget,
           x: s.x,
           y: s.y,
-          w: base.w + SBX_PAD * 2,
+          w: base.w + padOf(s.widget) * 2,
           ...(s.widget.startsWith('chart:') ? { chart: sampleChartData() } : null),
         },
       ];
@@ -908,6 +904,12 @@ export function CanvasSandbox({
   // ── The selected block's toolbar — the real editors, anchored to the
   // block's live rect exactly like they anchor over a slide selection.
   const blockEls = useRef(new Map<number, HTMLDivElement>());
+  /** Every block's OUTERMOST node — cards and images included, which
+   *  `blockEls` deliberately isn't (only the blocks the canvas anchors a
+   *  toolbar to register there). This map is what a press is resolved
+   *  against, so the canvas can name the pressed block without asking
+   *  the block's own handlers anything. */
+  const hostEls = useRef(new Map<number, HTMLElement>());
   const [anchor, setAnchor] = useState<{
     top: number;
     left: number;
@@ -917,6 +919,11 @@ export function CanvasSandbox({
   const selectedItem = items.find((i) => i.id === selected) ?? null;
   /** Per-item table APIs — the toolbar's Add row/column reach the grid. */
   const tableApis = useRef(new Map<number, TableBlockApi>());
+  /** Per-item image APIs — the toolbar's Crop / show-whole-image reach
+   *  the block. `croppingId` hides the floating toolbar and suspends
+   *  the canvas's own Escape/Delete while a crop is underway. */
+  const imageApis = useRef(new Map<number, ImageBlockApi>());
+  const [croppingId, setCroppingId] = useState<number | null>(null);
   const [sbxTableCfg, setSbxTableCfg] = useState<TableConfig>(() => defaultTableConfig());
   useEffect(() => {
     if (selected == null) {
@@ -925,7 +932,13 @@ export function CanvasSandbox({
     }
     const measure = () => {
       const el = blockEls.current.get(selected);
-      if (!el) return;
+      // No node means no rect to anchor to — drop the anchor rather than
+      // leave the PREVIOUS block's, which would park the new toolbar over
+      // the old block's box.
+      if (!el) {
+        setAnchor(null);
+        return;
+      }
       const r = el.getBoundingClientRect();
       setAnchor({ top: r.top, left: r.left, width: r.width, height: r.height });
     };
@@ -938,6 +951,49 @@ export function CanvasSandbox({
     };
     // items in the deps: moving/resizing updates the rect every frame.
   }, [selected, items]);
+
+  // ── Selection is decided HERE, in the CAPTURE phase ─────────────────
+  //
+  // A chart's bars, its legend, an axis label's input, a text block's
+  // caret and an image's own handles all stopPropagation their mousedown
+  // so a gesture INSIDE a block never moves the block. That is right for
+  // moving and wrong for selecting: both used to hang off the same
+  // bubble-phase handler, so pressing a bar changed nothing and the
+  // PREVIOUS block's toolbar stayed on screen — the bar swapped for some
+  // presses and not for others (owner report 2026-09-05).
+  //
+  // Capture runs top-down, before anyone can stop anything, so the
+  // toolbar now follows the pressed block without exception. Moving
+  // stays where it was, in bubble: a bar drag still selects the chart
+  // and still doesn't move it.
+  const pressSelects = (e: React.MouseEvent) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (!t) return;
+    // Every toolbar is a body PORTAL, and React propagates a portal's
+    // events up the REACT tree — so a press on the chart toolbar arrives
+    // here as if it had happened on the canvas. It did not: the canvas
+    // only decides presses that physically land inside it.
+    if (!(e.currentTarget as HTMLElement).contains(t)) return;
+    // The insert bar and its menu DO live inside the canvas, and they are
+    // the selection's own UI — pressing them must never re-decide it.
+    if (t.closest('[data-editor-chrome],[data-icon-library]')) return;
+    let hit: number | null = null;
+    for (const [id, el] of hostEls.current) {
+      if (el.contains(t)) {
+        hit = id;
+        break;
+      }
+    }
+    // A card stage owns its own toolbar (the card's, or the picked item's),
+    // so the canvas selection stands down rather than raising a second bar.
+    const widget = hit == null ? null : items.find((i) => i.id === hit)?.widget;
+    setSelected(widget?.startsWith('card:') ? null : hit);
+  };
+  /** One ref callback per block, registering its outermost node. */
+  const hostRef = (id: number) => (el: HTMLElement | null) => {
+    if (el) hostEls.current.set(id, el);
+    else hostEls.current.delete(id);
+  };
 
   const [chartCfg, setChartCfg] = useState<ChartToolbarConfig>(() => defaultChartToolbarConfig());
   /** The chart item whose Edit data modal / fullscreen view is open. */
@@ -979,7 +1035,7 @@ export function CanvasSandbox({
           ? {
               ...i,
               widget,
-              w: base.w + SBX_PAD * 2,
+              w: base.w + padOf(widget) * 2,
               // A chart keeps the data it already had; a first switch to
               // a chart brings its own fresh sample.
               ...(widget.startsWith('chart:') && !i.chart ? { chart: sampleChartData() } : null),
@@ -1018,17 +1074,18 @@ export function CanvasSandbox({
         widget,
         x: 48 + (arr.length % 6) * 36,
         y: 36 + (arr.length % 6) * 28,
-        w: base.w + SBX_PAD * 2,
+        w: base.w + padOf(widget) * 2,
         ...(widget.startsWith('chart:') ? { chart: sampleChartData() } : null),
       },
     ]);
     setSelected(id);
   };
 
-  // Delete removes the selected block — never while typing in one.
+  // Delete removes the selected block — never while typing in one, and
+  // never while a crop is underway (Escape/Enter belong to the crop).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (selected == null) return;
+      if (selected == null || croppingId != null) return;
       // e.target can be document itself (or a text node) — only Elements
       // have closest().
       const t = e.target instanceof Element ? e.target : null;
@@ -1038,11 +1095,18 @@ export function CanvasSandbox({
         setItems((arr) => arr.filter((i) => i.id !== selected));
         setSelected(null);
       }
-      if (e.key === 'Escape') setSelected(null);
+      // Escape closes what is OPEN before it clears the selection. Every
+      // toolbar menu is a body portal marked `data-editor-chrome` and owns
+      // Escape for itself; deselecting on the SAME keystroke took the whole
+      // toolbar off screen while the user was only closing a menu.
+      if (e.key === 'Escape') {
+        const menuOpen = document.querySelector('body > [data-editor-chrome], [role="menu"]');
+        if (!menuOpen) setSelected(null);
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [selected]);
+  }, [selected, croppingId]);
 
   return (
     <div data-canvas-sandbox="true" style={{ marginTop: chrome ? 40 : 0 }}>
@@ -1059,7 +1123,7 @@ export function CanvasSandbox({
         </div>
       )}
       <div
-        onMouseDown={() => setSelected(null)}
+        onMouseDownCapture={pressSelects}
         style={{
           position: 'relative',
           height,
@@ -1081,14 +1145,48 @@ export function CanvasSandbox({
             return (
               <div
                 key={item.id}
+                // The canvas's capture handler reads this node to know a
+                // press landed on the CARD, and stands its own selection
+                // down so the card's toolbar is the only one (no two
+                // toolbars at once).
+                ref={hostRef(item.id)}
                 style={{ position: 'absolute', left: item.x, top: item.y }}
-                // Capture phase: the card stops propagation in bubble, so
-                // this is how touching a card still clears the sandbox's
-                // own block selection (no two toolbars at once).
-                onMouseDownCapture={() => setSelected(null)}
               >
                 {base.node}
               </div>
+            );
+          }
+          // The image is its own block too (ImageBlock): visible corner +
+          // edge handles, edge-crop, and the double-click crop mode. It
+          // registers in blockEls so the floating toolbar anchors to it
+          // exactly like a sandbox block.
+          if (item.widget === 'media:image') {
+            return (
+              <ImageBlock
+                key={item.id}
+                src={item.style?.__src ?? cardImage}
+                x={item.x}
+                y={item.y}
+                w={item.w}
+                h={item.h}
+                crop={item.crop}
+                opacity={item.style?.opacity ? Number(item.style.opacity) : undefined}
+                selected={selected === item.id}
+                onSelect={() => setSelected(item.id)}
+                onChange={(patch) =>
+                  setItems((arr) => arr.map((i) => (i.id === item.id ? { ...i, ...patch } : i)))
+                }
+                onCroppingChange={(c) => setCroppingId(c ? item.id : null)}
+                apiRef={(a) => {
+                  if (a) imageApis.current.set(item.id, a);
+                  else imageApis.current.delete(item.id);
+                }}
+                rootRef={(el) => {
+                  if (el) blockEls.current.set(item.id, el);
+                  else blockEls.current.delete(item.id);
+                  hostRef(item.id)(el);
+                }}
+              />
             );
           }
           return (
@@ -1096,6 +1194,7 @@ export function CanvasSandbox({
               key={item.id}
               item={item}
               baseW={base.w}
+              pad={padOf(item.widget)}
               selected={selected === item.id}
               onSelect={() => setSelected(item.id)}
               onChange={(patch) =>
@@ -1104,6 +1203,7 @@ export function CanvasSandbox({
               blockRef={(el) => {
                 if (el) blockEls.current.set(item.id, el);
                 else blockEls.current.delete(item.id);
+                hostRef(item.id)(el);
               }}
             >
               {item.widget.startsWith('chart:') ? (
@@ -1126,8 +1226,6 @@ export function CanvasSandbox({
                     else tableApis.current.delete(item.id);
                   }}
                 />
-              ) : item.widget === 'media:image' ? (
-                <SandboxImage style={item.style} />
               ) : (
                 // Opacity from the image toolbar's ⋯ menu applies to any
                 // media/mockup/note block.
@@ -1140,8 +1238,9 @@ export function CanvasSandbox({
         })}
 
         {/* The SELECTED block's own toolbar — chart, card, text or media,
-            each the REAL editor surface anchored above the block. */}
-        {selectedItem && anchor && (() => {
+            each the REAL editor surface anchored above the block. A crop
+            in progress swaps it for ImageBlock's own Done/Cancel chrome. */}
+        {selectedItem && anchor && croppingId !== selectedItem.id && (() => {
           const wid = selectedItem.widget;
           if (wid === 'table') {
             return (
@@ -1217,9 +1316,21 @@ export function CanvasSandbox({
               onChangeType={() => toast('Turn into — pick from Insert instead')}
               onTurnIntoWidget={replaceWidget}
               variant={selectedItem.widget}
-              // Replace / fit / opacity write the ITEM's style for real —
-              // SandboxImage and the block wrapper render them.
+              // Replace / opacity write the ITEM's style for real — the
+              // ImageBlock / block wrapper render them.
               onChangeStyle={setTextStyle}
+              // A real image block gets the crop model: Crop enters crop
+              // mode, ⤢ shows the whole image again (crop reset).
+              onCrop={
+                wid === 'media:image'
+                  ? () => imageApis.current.get(selectedItem.id)?.startCrop()
+                  : undefined
+              }
+              onExpand={
+                wid === 'media:image'
+                  ? () => imageApis.current.get(selectedItem.id)?.resetCrop()
+                  : undefined
+              }
               onDelete={removeSelected}
               onDuplicate={duplicateSelected}
             />

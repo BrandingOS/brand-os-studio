@@ -4,7 +4,7 @@
  */
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronRight, MoreHorizontal, Maximize2, Trash2, Copy, AlignLeft, AlignCenter, AlignRight, Upload, FolderOpen, ImageIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, MoreHorizontal, Maximize2, Trash2, Copy, AlignLeft, AlignCenter, AlignRight, Upload, FolderOpen, ImageIcon, Crop as CropIcon } from 'lucide-react';
 import type { BlockType } from './BlockTypes';
 import { type ReactNode } from 'react';
 import type { InsertMenuItem } from './CanvasToolbar';
@@ -31,6 +31,13 @@ interface FloatingToolbarProps {
    *  variant button and marks it in the variant menu. Hosts that don't
    *  track leaf ids get a blockType-derived fallback. */
   variant?: string;
+  /** Image blocks living in the crop model (ImageBlock): shows a Crop
+   *  button IN PLACE of the object-fit cycle — cover with pan/zoom
+   *  subsumes it. Hosts without it keep the legacy fit cycle. */
+  onCrop?: () => void;
+  /** Re-points the expand button at the host's own "show the whole
+   *  image" (crop reset). Without it, the legacy 100% style write. */
+  onExpand?: () => void;
   /**
    * Render in place instead of the fixed top-center portal. Production
    * editors never set this — it exists for the dev component lab, where
@@ -86,7 +93,7 @@ const MENU_ALIGN: Record<string, 'start' | 'center' | 'end'> = {
   more: 'end',
 };
 
-export function FloatingToolbar({ blockType, style, onChangeType, onChangeStyle, position, onDelete, onDuplicate, onReplace, onTurnIntoWidget, variant, inline }: FloatingToolbarProps) {
+export function FloatingToolbar({ blockType, style, onChangeType, onChangeStyle, position, onDelete, onDuplicate, onReplace, onTurnIntoWidget, variant, inline, onCrop, onExpand }: FloatingToolbarProps) {
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   // "Custom" in the color menu expands the shared HSV picker inline.
   const [customOpen, setCustomOpen] = useState(false);
@@ -797,16 +804,30 @@ export function FloatingToolbar({ blockType, style, onChangeType, onChangeStyle,
             )}
           </div>
 
-          <button onClick={() => {
-            const currentFit = style.objectFit || 'cover';
-            const nextFit = currentFit === 'cover' ? 'contain' : currentFit === 'contain' ? 'fill' : 'cover';
-            onChangeStyle('objectFit', nextFit);
-            toast.success(`Object fit: ${nextFit}`);
-          }} className="px-2 py-1 rounded-[var(--ds-radius-control,8px)] text-[11px] text-white/50 hover:text-white hover:bg-white/10 transition-colors">
-            {style.objectFit === 'contain' ? 'Contain' : style.objectFit === 'fill' ? 'Fill' : 'Cover'}
-          </button>
+          {onCrop ? (
+            <button
+              onClick={onCrop}
+              className="flex items-center gap-1 px-2 py-1 rounded-[var(--ds-radius-control,8px)] text-[11px] text-white/50 hover:text-white hover:bg-white/10 transition-colors"
+            >
+              <CropIcon className="h-3.5 w-3.5" /> Crop
+            </button>
+          ) : (
+            <button onClick={() => {
+              const currentFit = style.objectFit || 'cover';
+              const nextFit = currentFit === 'cover' ? 'contain' : currentFit === 'contain' ? 'fill' : 'cover';
+              onChangeStyle('objectFit', nextFit);
+              toast.success(`Object fit: ${nextFit}`);
+            }} className="px-2 py-1 rounded-[var(--ds-radius-control,8px)] text-[11px] text-white/50 hover:text-white hover:bg-white/10 transition-colors">
+              {style.objectFit === 'contain' ? 'Contain' : style.objectFit === 'fill' ? 'Fill' : 'Cover'}
+            </button>
+          )}
           <div className="w-px h-4 bg-white/10 mx-0.5" />
           <button onClick={() => {
+            if (onExpand) {
+              onExpand();
+              toast.success('Showing the whole image');
+              return;
+            }
             onChangeStyle('width', '100%');
             onChangeStyle('height', '100%');
             toast.success('Expanded to full size');
