@@ -906,6 +906,116 @@ brand-kit-next only):**
 7. Kit state is local-only until a backend `KitStateRepository`
    implementation lands (interface ready in `kit/repository.ts`).
 
+## Logo vectorizer — PNG → SVG, exact (`features/vectorizer/`, 2026-11-29)
+
+Free, in the browser, no server. Test bench at **`/tools/vectorizer`** (drop
+logos, side-by-side / swipe / difference views at up to 8×, measured match, what
+the outline was recognised as, the same file through the engines it replaces).
+The older `/tools/logo-to-svg` (imagetracerjs, 8 colours, downscaled to 1024px)
+and Logo Maker's upload still use the old pass; moving them onto `engine/` is
+the next step, not done.
+
+```
+PNG ─▶ palette.ts   inks from FLAT pixels only, each named by its most
+                    frequent EXACT colour (never an average) → same hex
+    ─▶ coverage.ts  every edge pixel = two inks + a ratio; one field per ink
+    ─▶ contour.ts   signedField: each edge pixel's distance to its edge, EXACT
+                    for a straight edge at any angle → marching squares
+    ─▶ shape.ts     what the outline IS: straight lines, circles/arcs, smooth
+                    Béziers, corners placed where their two sides would meet
+    ─▶ refine.ts    each doubtful corner drawn sharp AND rounded; the pixels
+                    around it choose
+    ─▶ vectorize.ts the SVG drawn back and compared with the original
+```
+
+**The rule that outranks the rest: an outline is made of clean things, never of
+points to stay close to.** Two versions failed here by getting this wrong, and
+both scored well while looking bad:
+
+- The first fitter stayed close to the traced points: stems leaned, corners
+  were cut off at an angle, circles wobbled.
+- A "correction loop" then pushed the outline toward every differing pixel
+  (escalating to literal polylines where a difference persisted). It reached
+  zero visibly-different pixels on 15 of 16 logos — and produced edges made of
+  dozens of tiny straight segments, which is what the owner saw when zooming in
+  ("الحواف خشنه / مموجه / مقطوعه غلط"). **Matching the pixels at 1× is not the
+  goal. Being the right shape is — and the right shape then matches them.**
+  Never bring back a mode that emits short segments to chase pixels;
+  `__tests__/smoothness.ts` (`longestShortLineRun`) pins it.
+
+Rules that bind:
+- **Colour is decided by us, never by a tracer.** Every path is filled with an
+  exact palette ink. VTracer's colour mode merged a red mark and a dark
+  wordmark into one path of their AVERAGE colour.
+- **Edge position is computed, not interpolated** (`contour.insideDistance`):
+  a pixel's coverage plus its gradient direction give its distance to the edge
+  exactly (slab for axis-aligned, clipped corner for diagonal). Treating every
+  edge as axis-aligned was off by up to 0.07 px in a slow wave — enough to make
+  arcs read as runs of short lines. Now 0.025 px max, 0.004 rms on a disc.
+- **A line is a line only when something says so** (`shape.keepRealLines`): it
+  is long (≥ 20 px), or it ends at a corner / at another line at a real angle,
+  or the outline bends ≥ 20° just beyond it. Otherwise it is a flat piece of a
+  curve. This is not paranoia: **the program that exported the PNG drew its
+  curves as short straight segments**, so a gentle arc in the pixels really IS
+  a polygon (each facet straight to a few hundredths of a pixel), and read
+  literally it comes back as one. Same reason circles/arcs get
+  `roundTolerance` (grows with radius). A stretch that only passes the line
+  test after being cut to a fraction of itself is rejected (the shrink is
+  capped) — uncapped, every arc shrank into a facet.
+- **Lines are exact**: least squares over the whole support, snapped to
+  horizontal/vertical within 0.5°, endpoints at intersections.
+- **Corners** (`shape.findCorners`): a turn far sharper than the curvature
+  either side predicts (so a small circle has none), at two scales; the apex
+  is the point furthest from a WIDE chord (a second corner nearby drags the
+  detector by a few points — a narrow search put the corner 1.5 px along the
+  next edge). The sharp reading continues both sides (line, or circle through
+  the last clean points) until they cross; the points nearest a corner are
+  trimmed first because antialiasing rounds them, more for acute angles. A
+  pointed calligraphic tip is the same thing.
+- **The other reading of a doubtful corner is a SMOOTH join** (shared tangent,
+  or a fillet tangent to both lines), never a kink at the traced apex. Sharp is
+  kept unless smooth is clearer by `max(0.06, 25%)` in the pixels around it.
+- **An arc growing out of a line joins it at the foot of the perpendicular
+  from the arc's centre** — exact tangency; the circle is read from the middle
+  of the run because its first points may still be on the line.
+- **Guards against hooks**: Bézier handles are capped at 0.6 of the stretch
+  they describe, and a tangent handed in from a continuation is dropped when it
+  disagrees with the points by > 70°. Both are what turn a 3-point run into a
+  loop.
+- **Layers**: drawn largest first; a lower ink runs under an upper one only
+  along the edge they share (`UNDER_REACH` px, fading with distance), so there
+  is no seam and no fringe where the upper ink borders the ground. A hidden
+  region wholly enclosed by the layer is filled (`fillEnclosed` — a background
+  is one rectangle, not a second outline of every glyph), and hidden stretches
+  of an outline are smoothed hard before fitting (`calmHidden`) — they follow
+  the upper edge pixel by pixel and cost hundreds of points otherwise.
+- **Nothing is upscaled**, and the fit tolerance scales with the outline's own
+  measured noise (a JPEG is not asked to be followed).
+- **`match` is the SHAPES, ink by ink** (`fidelity.geometryMatch`), not pixel
+  RGB (which counted an opaque background as "logo" and scored the same
+  mistake differently by contrast). `pixelsOff`/the heat map stay pixel-based.
+- **`vtracer-wasm` quirks** (kept only as the "VTracer (defaults)" comparison):
+  thresholds are RADIANS, every config field is required (a missing one panics
+  the wasm), `colorPrecision: 8` panics, and its loader looks for
+  `vtracer_bg.wasm` while the file is `vtracer.wasm` — pass the url. Potrace
+  was not used: one colour at a time, and GPL.
+- Gradients/photos cannot be flat vectors; the report says how much of the
+  image is unexplained instead of pretending.
+- Tests: `__tests__/shape.test.ts` (known geometry: square, rotated square,
+  disc, dot, ring, rounded rectangle, two-arc tip, stem-into-bowl, ellipse),
+  `edges.browser.test.ts` (Arabic calligraphy, circle + square),
+  `vectorize.browser.test.ts`, `vectorizerLab.browser.test.tsx`,
+  `benchmark.browser.test.ts` (needs the local `brand-vision/` dataset, skipped
+  without it): 16 real logos rendered to 256 px PNGs and compared with their
+  TRUE SVGs at 4× — **99.56%** vs VTracer 86.2% and imagetracerjs 92.4%, ~106
+  points per logo, no run of tiny segments longer than 1.
+
+**Known, not solved:** details about 3 px across in a small logo (the arm of
+Airbnb's "r" at 256 px wide) can still come out slightly wrong — a rounded
+notch for a sharp one; strokes thinner than a pixel never reach half coverage
+and are lost; overlapping-ink logos (PayPal) still carry more hidden points
+than they need; ellipses are fitted as curves, not recognised as ellipses.
+
 ## AI image generation — inside the design editor (2026-08-17, single-surface 2026-08-18)
 
 **There is ONE generation surface: the design editor's Generate panel.** Every

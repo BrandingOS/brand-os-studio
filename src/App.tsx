@@ -125,6 +125,7 @@ const LogoMakerPage = lazy(() => import("./pages/dashboard/logo-maker"));
 // Coexists with /dashboard/logo-maker above until Phase 4 merges them.
 import { logoMakerFlowRoutes } from "./features/logo-maker/flow";
 const LogoToSvgPage = lazy(() => import("./features/tools/logo-to-svg/LogoToSvgPage"));
+const VectorizerLabPage = lazy(() => import("./features/vectorizer/VectorizerLabPage"));
 const LearnPage = lazy(() => import("./pages/learn"));
 const IdentityPage = lazy(() => import("./pages/dashboard/brand/[slug]/identity"));
 const SharePage = lazy(() => import("./pages/dashboard/brand/[slug]/share"));
@@ -665,6 +666,7 @@ const App = () => (
           <Route path="/tools" element={<ToolsDirectoryPage />} />
           <Route path="/tools/logo-variant-generator" element={<PublicVariantStudioPage />} />
           <Route path="/tools/logo-to-svg" element={<LogoToSvgPage />} />
+          <Route path="/tools/vectorizer" element={<VectorizerLabPage />} />
           <Route path="/tools/ui-color-system" element={<PublicUiColorSystemPage />} />
           <Route path="/tools/typescale" element={<PublicTypescalePage />} />
           <Route path="/tools/mockup-studio" element={<StandaloneMockupStudioPage />} />
