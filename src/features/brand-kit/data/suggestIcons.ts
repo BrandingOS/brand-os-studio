@@ -1,3 +1,5 @@
+import { fromLegacyBrand, type CanonicalBrand } from '@/domain/brand';
+import type { Brand } from '@/shared/types/brand';
 import { FLATICON_RR_NAMES } from './flaticonNames';
 
 /**
@@ -125,9 +127,18 @@ export function suggestIconsForBrand(text: string, max = 50): string[] {
         score += 3;
         continue;
       }
-      // Loose substring match — "design" hits "designer", "designs".
+      // Loose match — "design" hits "designer", and "restaurants" hits
+      // "restaurant".
+      //
+      // The second direction is a PREFIX of at least four letters, not any
+      // substring. As a substring it matched the catalogue's one-letter
+      // parts against every word that contains the letter: a brand called
+      // "Meridian" was handed `braille-a`, `circle-d`, `square-e`… — twenty
+      // letter tiles — as the icons chosen for it. And any word ending in
+      // "-ing" pulled in `king`, `ring` and `wing`.
       for (const t of tokenSet) {
-        if (t.length >= 4 && (part.includes(t) || t.includes(part))) {
+        if (t.length < 4) continue;
+        if (part.includes(t) || (part.length >= 4 && t.startsWith(part))) {
           score += 1;
           break;
         }
@@ -156,4 +167,84 @@ export function suggestIconsForBrand(text: string, max = 50): string[] {
     }
   }
   return matched;
+}
+
+/** The legacy scalars and the `guidelines` mirror — where a brand's words
+ *  lived before the canonical model. Still read: old brands only have these. */
+interface LegacyWords {
+  name?: string;
+  audience?: string;
+  tone?: string;
+  guidelines?: {
+    strategy?: { positioning?: string; vision?: string; mission?: string };
+    aboutSections?: Array<{ title: string; content: string }>;
+  };
+}
+
+function canonicalOf(brand: LegacyWords): CanonicalBrand | null {
+  try {
+    return fromLegacyBrand(brand as Brand);
+  } catch {
+    // A partial record (a draft, a fixture) has no canonical form yet. Its
+    // name and tone are still words worth reading.
+    return null;
+  }
+}
+
+/**
+ * Everything the brand has SAID about itself, as one string.
+ *
+ * Read from the canonical brand as well as the legacy fields, and that is the
+ * whole point: nothing has written `guidelines.strategy` since the canonical
+ * ops took over, so a reader of that mirror alone sees a brand made in
+ * onboarding as a name and a tone — and every such brand was handed the same
+ * starter pack whatever it had written about itself.
+ *
+ * What is read is what the brand is ABOUT: its industry, what it sells, who
+ * for, and why. How it looks (visual style) and how it sounds (personality)
+ * are left out — "bold" and "minimal" name no subject an icon could draw.
+ */
+export function brandIconWords(brand: LegacyWords): string {
+  const g = brand.guidelines;
+  const words: Array<string | undefined> = [
+    brand.name,
+    brand.audience,
+    brand.tone,
+    g?.strategy?.positioning,
+    g?.strategy?.vision,
+    g?.strategy?.mission,
+    ...(g?.aboutSections ?? []).map((s) => `${s.title} ${s.content}`),
+  ];
+
+  const canonical = canonicalOf(brand);
+  if (canonical) {
+    const s = canonical.identity?.strategy;
+    const b = canonical.businessInfo;
+    words.push(
+      b?.industry,
+      b?.description,
+      b?.tagline,
+      b?.audienceSummary,
+      s?.summary,
+      s?.mission,
+      s?.vision,
+      s?.positioning,
+      s?.targetAudience,
+      ...(s?.values ?? []),
+      ...(s?.aboutSections ?? []).map((a) => `${a.title} ${a.content}`),
+    );
+  }
+
+  return words.filter((w): w is string => typeof w === 'string' && w.trim().length > 0).join(' ');
+}
+
+/**
+ * The icons a brand is shown — the ONE definition of that set.
+ *
+ * Setup's marquee and the brand export both call this, so the icons in the
+ * exported zip are the icons the user saw. Two copies of "which words do we
+ * read" is how an export ends up handing over fifty icons nobody recognises.
+ */
+export function suggestIconsForBrandRecord(brand: LegacyWords, max = 50): string[] {
+  return suggestIconsForBrand(brandIconWords(brand), max);
 }

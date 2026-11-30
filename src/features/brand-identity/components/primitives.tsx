@@ -148,6 +148,7 @@ export function DownloadPill({
   download,
   ghost,
   disabled,
+  busy,
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -155,6 +156,8 @@ export function DownloadPill({
   download?: string;
   ghost?: boolean;
   disabled?: boolean;
+  /** A download is under way: no second click, and say so to a screen reader. */
+  busy?: boolean;
 }) {
   const cls = ghost ? 'bi-download bi-download--ghost' : 'bi-download';
   const glyph = (
@@ -174,7 +177,13 @@ export function DownloadPill({
     );
   }
   return (
-    <button type="button" className={cls} onClick={onClick} disabled={disabled}>
+    <button
+      type="button"
+      className={cls}
+      onClick={onClick}
+      disabled={disabled || busy}
+      aria-busy={busy || undefined}
+    >
       {glyph}
       {children}
     </button>

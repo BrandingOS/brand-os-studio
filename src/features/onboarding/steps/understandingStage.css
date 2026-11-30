@@ -1,0 +1,142 @@
+/* ═══════════════════════════════════════════════════════════════════
+   PROCESSING — the mark thinking, then landing
+   Imported by UnderstandingStage itself: the screen is mounted by both the
+   onboarding flow and the frozen v4 screen, and only one of them loads
+   onboarding.css. A screen that depends on its host's stylesheet renders
+   unstyled in the other host (black dots, left-aligned copy).
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* Centred on the VIEWPORT, not on whatever column the host gives it. */
+.onb-proc {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-6);
+  padding: 0 var(--ds-space-4);
+  text-align: center;
+  color: var(--ds-text);
+  animation: onb-proc-in var(--ds-duration-modal) var(--ds-ease) both;
+}
+@keyframes onb-proc-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.onb-mark {
+  display: grid;
+  place-items: center;
+  color: var(--ds-accent);
+  transition:
+    transform 520ms var(--ds-ease),
+    opacity 520ms var(--ds-ease),
+    filter 520ms var(--ds-ease);
+}
+.onb-mark-svg { overflow: visible; display: block; }
+
+.onb-proc-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  transition:
+    transform 360ms var(--ds-ease),
+    opacity 360ms var(--ds-ease);
+}
+.onb-proc-line {
+  margin: 0;
+  min-height: 26px;
+  font-size: 18px;
+  font-weight: 550;
+  letter-spacing: -0.018em;
+  line-height: 26px;
+  white-space: nowrap;
+}
+.onb-proc-sub {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ds-text-placeholder);
+}
+
+/* The caret: a thin bar that blinks while the line is live. */
+.onb-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 3px;
+  vertical-align: -0.16em;
+  border-radius: 1px;
+  background: currentColor;
+  animation: onb-caret 1s steps(1, end) infinite;
+}
+@keyframes onb-caret {
+  0%, 55% { opacity: 1; }
+  56%, 100% { opacity: 0; }
+}
+
+.onb-sr {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+.onb-finds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  justify-content: center;
+  max-width: 460px;
+  min-height: 30px;
+  transition: opacity 300ms var(--ds-ease);
+}
+.onb-find {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  font-size: 12.5px;
+  color: var(--ds-text-secondary);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-pill);
+  box-shadow: var(--ds-shadow-xs);
+  animation: onb-find-in 480ms var(--ds-ease) both;
+}
+.onb-find b { color: var(--ds-text); font-weight: 600; }
+@keyframes onb-find-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ── The ending ─────────────────────────────────────────────────────
+   settling: the findings make way so the landing is the only thing moving.
+   leaving:  the copy lifts away first, then the mark grows a little and
+             dissolves — the screen opens onto the next panel rather than
+             cutting to it. */
+.onb-proc.is-settling .onb-finds,
+.onb-proc.is-leaving .onb-finds { opacity: 0; }
+.onb-proc.is-settling .onb-caret,
+.onb-proc.is-leaving .onb-caret { animation: none; opacity: 0; }
+
+.onb-proc.is-leaving .onb-proc-copy {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+.onb-proc.is-leaving .onb-mark {
+  opacity: 0;
+  transform: scale(1.14);
+  filter: blur(3px);
+  transition-delay: 80ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onb-proc,
+  .onb-find,
+  .onb-caret { animation: none; }
+  .onb-mark,
+  .onb-proc-copy { transition-duration: 1ms; }
+  .onb-proc.is-leaving .onb-mark { transform: none; filter: none; }
+}

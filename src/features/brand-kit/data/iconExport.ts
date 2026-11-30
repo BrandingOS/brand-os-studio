@@ -3,6 +3,7 @@
 // named 'default'"). Namespace import works against both the named-
 // exports surface and the CJS module.exports pattern.
 import * as opentype from 'opentype.js';
+import { canvasToBlob } from '@/shared/utils/canvasBlob';
 import { triggerBlobDownload } from './colorPaletteExport';
 
 /**
@@ -125,7 +126,9 @@ async function getFont(family: string): Promise<opentype.Font | null> {
     fontCache.set(key, font);
     return font;
   } catch {
-    fontCache.set(key, null);
+    // NOT cached. A failed download is a moment, not a fact about the font:
+    // remembering it would mean one dropped connection disables every icon
+    // export until the page is reloaded.
     return null;
   }
 }
@@ -303,11 +306,6 @@ async function svgToCanvas(
   }
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number): Promise<Blob | null> {
-  if (!canvas.width || !canvas.height) return Promise.resolve(null);
-  return new Promise((resolve) => canvas.toBlob((b) => resolve(b), mime, quality));
-}
-
 /** Composite a transparent canvas onto white for JPG export — JPG
  *  has no alpha channel, so without this the icon would render on
  *  top of black. */
@@ -344,6 +342,90 @@ async function buildCombinedPdfBlob(svg: string, width: number, height: number):
     return new Blob([buffer], { type: 'application/pdf' });
   } catch {
     return null;
+  }
+}
+
+/* ─── Icons by NAME — no page markup required ──────────────── */
+
+export interface IconArtwork {
+  /** The icon's own name, without the font prefix: `star`, `chart-line-up`. */
+  name: string;
+  /** A standalone SVG whose artwork is a real `<path>`. */
+  svg: string;
+  /** Transparent ground. Null when the browser could not rasterize it. */
+  png: Blob | null;
+  /** White ground — JPG has no alpha. Null when it could not be rasterized. */
+  jpg: Blob | null;
+}
+
+export interface IconSet {
+  icons: IconArtwork[];
+  /** Every icon on one sheet, each its own `<path>`. Null when none drew. */
+  sheet: string | null;
+}
+
+/** A Flaticon UICONS class name, and nothing that could be anything else. */
+const ICON_CLASS = /^fi-[a-z]{2}-[a-z0-9-]+$/;
+
+/**
+ * Draw icons from their NAMES (`fi-rr-star`) instead of from tiles that
+ * happen to be on screen.
+ *
+ * `downloadIconsBundle` reads each glyph off a rendered element, which ties an
+ * export to a page that is currently showing the icons. A brand export has no
+ * such page: it runs from Setup's top bar, or from the Identity page, which
+ * shows no icons at all. So this mounts its own hidden `<i>` per name, reads
+ * the same two facts from it (the codepoint the stylesheet assigns, and the
+ * font it belongs to), and then goes down exactly the same road — the glyph's
+ * outline out of the font, as a path. The vector and both rasters come from
+ * that one path, so the three formats cannot disagree.
+ *
+ * A name the font does not contain is left out rather than drawn as an empty
+ * square; the caller compares `icons.length` with what it asked for.
+ */
+export async function renderIconSet(names: readonly string[], color = '#111113'): Promise<IconSet> {
+  const wanted = [...new Set(names)].filter((n) => ICON_CLASS.test(n));
+  if (wanted.length === 0 || typeof document === 'undefined') return { icons: [], sheet: null };
+
+  // The stylesheet is what maps a name to a codepoint. Asking for it here
+  // means the caller does not have to be a page that already loaded it.
+  await import('@flaticon/flaticon-uicons/css/regular/rounded.css');
+
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true');
+  host.style.cssText = 'position:fixed;left:-9999px;top:0;visibility:hidden;pointer-events:none';
+  document.body.appendChild(host);
+
+  try {
+    const icons: IconArtwork[] = [];
+    const grid: { glyph: GlyphInfo; font: opentype.Font; name: string }[] = [];
+
+    for (const className of wanted) {
+      const el = document.createElement('i');
+      el.className = `fi ${className}`;
+      host.appendChild(el);
+      const read = readGlyphInfo(el);
+      if (!read) continue;
+      const font = await getFont(read.family);
+      if (!font) continue;
+      const glyph: GlyphInfo = { ...read, color };
+      const svg = buildIconSvg(font, glyph);
+      if (!svg) continue;
+
+      const name = className.replace(/^fi-[a-z]{2}-/, '');
+      const canvas = await svgToCanvas(svg, ICON_SIZE, ICON_SIZE);
+      icons.push({
+        name,
+        svg,
+        png: canvas ? await canvasToBlob(canvas, 'image/png') : null,
+        jpg: canvas ? await whiteBackedJpg(canvas) : null,
+      });
+      grid.push({ glyph, font, name });
+    }
+
+    return { icons, sheet: grid.length > 0 ? buildCombinedIconsSvg(grid).svg : null };
+  } finally {
+    host.remove();
   }
 }
 

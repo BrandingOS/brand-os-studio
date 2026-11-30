@@ -1009,6 +1009,14 @@
   align-items: flex-start;
   gap: 0;
   clip-path: inset(-300px 0 0 0);
+  /* The row is its own compositing layer so the clip above cuts the swatches
+     ONCE, as a group, on a whole device pixel. Without it each overlapping
+     swatch is clipped and anti-aliased on its own, and where the bottom edge
+     falls between pixels (most layouts, on a 2x screen) the half-covered last
+     row of the swatch in front lets the swatch BEHIND it through — a one-pixel
+     line of the wrong colour under every overlap. Measured in Chrome at 2x:
+     `rgb(112,107,98)` under the ink swatch, which is the cream behind it. */
+  will-change: transform;
   padding-left: 12px;
 }
 [data-workspace] .colors-row[data-layout="core"] { height: 160px; padding-top: 80px; }
@@ -3267,6 +3275,11 @@
   border-color: rgba(255, 255, 255, 0.18);
 }
 [data-workspace] .logo-tile.is-empty .logo-tile-name { display: none; }
+/* Setup's chip opens the logo menu (same as right-clicking the tile). */
+[data-workspace] .logo-tile-name.is-menu {
+  pointer-events: auto;
+  cursor: pointer;
+}
 
 [data-workspace] .logo-tile-actions {
   position: absolute;

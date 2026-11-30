@@ -42,6 +42,8 @@ import { placeholderPaths } from '@/shared/onboarding/onboardingState';
 import { resolveBrandLogo } from '@/shared/hooks/useBrandLogo';
 import { LOGO_ROLE_DEFS, type LogoRoleDef } from '@/shared/brand/logoRoles';
 import { VOCABULARIES, type VocabularyName } from '@/features/onboarding/vocabulary/vocabularies';
+import { parseFontName } from '@/shared/upload/fontFamily';
+import type { IdentityFontFile } from './identityMaterial';
 
 /** The sections the page can contain, in narrative order. */
 export const IDENTITY_SECTIONS = [
@@ -164,7 +166,7 @@ function label(vocab: VocabularyName, id: string): string {
   return VOCABULARIES[vocab].find((m) => m.id === id)?.label ?? id;
 }
 
-function rgbOf(hex: string): string {
+export function rgbOf(hex: string): string {
   const v = hex.replace('#', '');
   if (v.length !== 6) return '';
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16));
@@ -184,7 +186,7 @@ function rgbOf(hex: string): string {
  * profile: print output depends on the profile, and pretending otherwise would
  * be inventing precision.
  */
-function cmykOf(hex: string): string {
+export function cmykOf(hex: string): string {
   const v = hex.replace('#', '');
   if (v.length !== 6) return '';
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16) / 255);
@@ -208,12 +210,38 @@ export interface BuildIdentityInput {
   images?: IdentityImage[];
   /** Library material grouped for the Assets section. */
   assetGroups?: Array<{ name: string; items: IdentityImage[] }>;
+  /** Font files in the Library, adopted by a typeface that has none of its own. */
+  fontFiles?: IdentityFontFile[];
+}
+
+const familyKey = (s: string) => s.toLowerCase().replace(/\b\d+\s?pt\b/g, '').replace(/[^a-z0-9]/g, '');
+const FONT_FORMATS = new Set(['ttf', 'otf', 'woff', 'woff2', 'eot']);
+
+/** Library font files whose name says they belong to `family`, as token files. */
+function libraryFilesFor(family: string, files: readonly IdentityFontFile[]) {
+  const key = familyKey(family);
+  return files
+    .filter((f) => parseFontName(f.name).familyKey === key)
+    .map((f) => {
+      const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
+      return {
+        id: f.id,
+        file: {
+          name: f.name,
+          weight: parseFontName(f.name).weight || 'Regular',
+          format: (FONT_FORMATS.has(ext) ? ext : 'ttf') as NonNullable<FontToken['files']>[number]['format'],
+          dataUrl: f.url,
+          size: f.size,
+        },
+      };
+    });
 }
 
 export function buildIdentityModel({
   brand,
   images = [],
-  assetGroups = [],
+  assetGroups: allAssetGroups = [],
+  fontFiles = [],
 }: BuildIdentityInput): IdentityModel {
   const canonical = fromLegacyBrand(brand);
   const identity = canonical.identity;
@@ -246,14 +274,26 @@ export function buildIdentityModel({
 
   // ── Typography ──────────────────────────────────────────────────────
   const fonts: IdentityFont[] = [];
+  /** Library rows a typeface adopted — they are shown under it, not twice. */
+  const adopted = new Set<string>();
   const pushFont = (token: FontToken | undefined, role: IdentityFont['role'], ok = true) => {
     const family = nonEmpty(token?.family);
     if (!family || !ok) return;
-    fonts.push({ role, token: token!, files: token?.files ?? [] });
+    let files = token?.files ?? [];
+    if (!files.length) {
+      const found = libraryFilesFor(family, fontFiles);
+      found.forEach((f) => adopted.add(f.id));
+      files = found.map((f) => f.file);
+    }
+    fonts.push({ role, token: token!, files });
   };
   pushFont(identity?.typography?.primary, 'Primary', decided('typography.primary'));
   pushFont(identity?.typography?.secondary, 'Secondary');
   pushFont(identity?.typography?.accent, 'Accent');
+
+  const assetGroups = allAssetGroups
+    .map((g) => ({ ...g, items: g.items.filter((i) => !adopted.has(i.id)) }))
+    .filter((g) => g.items.length > 0);
 
   // ── Strategy + voice ────────────────────────────────────────────────
   const strategy = identity?.strategy;
@@ -330,7 +370,7 @@ export function buildIdentityModel({
 
     assets: {
       present: assetGroups.some((g) => g.items.length > 0),
-      groups: assetGroups.filter((g) => g.items.length > 0),
+      groups: assetGroups,
     },
 
     /*

@@ -33,6 +33,7 @@ import {
   type StrategyKey,
 } from './data/strategyCards';
 import { PreviewModal, type PreviewData } from './components/PreviewModal';
+import { ExportBrandButton } from './components/ExportBrandButton';
 import { hexToName } from './data/colorNames';
 import { loadFontFamily, registerUploadedFontFamily } from '@/shared/design-system/fonts';
 import {
@@ -203,6 +204,7 @@ export function SetupPage({
   initialBrand,
   onPersist,
   brandId: brandIdProp,
+  exportBrand,
 }: {
   initialBrand?: MockBrand;
   /**
@@ -211,7 +213,7 @@ export function SetupPage({
    * is responsible for translating MockBrand → Partial<Brand> and
    * invoking the appropriate store action.
    */
-  onPersist?: (next: MockBrand) => void;
+  onPersist?: (next: MockBrand) => void | Promise<void>;
   /**
    * The real Brand.id corresponding to this SetupPage, when it's
    * mounted inside a brand-scoped route (/b/:slug/setup). Lets the
@@ -221,6 +223,17 @@ export function SetupPage({
    * name-match against the brand store so the button still lights up.
    */
   brandId?: string;
+  /**
+   * The "Export brand" action, when this page is mounted for a real brand.
+   *
+   * Passed in rather than built here: the export is the Brand Identity bundle,
+   * and which brand to read, where its Library lives and how the zip is
+   * assembled are the route's business. Setup only owns the button — and the
+   * one thing nobody else can know, which is whether an edit is still waiting
+   * to be saved. Omitted (the brandless `/setup` mount), there is no button:
+   * a control that cannot do anything is how this action was broken before.
+   */
+  exportBrand?: { busy: boolean; progress: number | null; step?: number | null; start: () => void };
 } = {}) {
   // Seed from `initialBrand` when provided (e.g. the /b/:slug/setup wrapper
   // maps a real Brand → MockBrand before passing it). Falls back to the
@@ -234,6 +247,8 @@ export function SetupPage({
   const isInitialMount = useRef(true);
   const persistRef = useRef(onPersist);
   persistRef.current = onPersist;
+  /** The save that is scheduled and has not run yet, with the state it will send. */
+  const pendingPersist = useRef<{ handle: number; brand: MockBrand } | null>(null);
   useEffect(() => {
     if (isInitialMount.current) {
       isInitialMount.current = false;
@@ -241,10 +256,35 @@ export function SetupPage({
     }
     if (!persistRef.current) return;
     const handle = window.setTimeout(() => {
-      persistRef.current?.(brand);
+      pendingPersist.current = null;
+      void persistRef.current?.(brand);
     }, 400);
-    return () => window.clearTimeout(handle);
+    pendingPersist.current = { handle, brand };
+    return () => {
+      window.clearTimeout(handle);
+      if (pendingPersist.current?.handle === handle) pendingPersist.current = null;
+    };
   }, [brand]);
+
+  /**
+   * Export what is on the screen, not what was last saved.
+   *
+   * The export reads the stored brand, and an edit sits in this component for
+   * 400ms before it is stored. Without this, changing a colour and pressing
+   * Export straight away hands over a zip with the OLD colour in it — and the
+   * user has no way to tell. So a pending save is sent now, and waited for.
+   */
+  const exportStart = exportBrand?.start;
+  const handleExportBrand = useCallback(async () => {
+    if (!exportStart) return;
+    const pending = pendingPersist.current;
+    if (pending) {
+      window.clearTimeout(pending.handle);
+      pendingPersist.current = null;
+      await persistRef.current?.(pending.brand);
+    }
+    exportStart();
+  }, [exportStart]);
 
   // Live font registration. The typography preview reads `font.family`
   // straight to CSS — so the moment files exist for a family, push
@@ -1520,13 +1560,24 @@ export function SetupPage({
       rightActions={
         <>
           {/*
-            Brand Identity, replacing "Export brand".
-            
-            That button had no `onClick` and never had one — it has been
-            rendering as a primary action and doing nothing. Exporting still
-            exists where it always worked, on the Brand Kit page; this opens
-            the presentation, which is what someone reaching for a big primary
-            action beside their brand actually wants.
+            Export brand — back, and this time it does something.
+
+            Ghost, beside the primary: opening the presentation is still the
+            main thing to do with a finished brand, and taking the files away
+            is the second. It is the same zip the Brand Identity page hands
+            over, so there is one export and not two.
+          */}
+          {exportBrand && (
+            <ExportBrandButton state={exportBrand} onExport={() => void handleExportBrand()} />
+          )}
+          {/*
+            Brand Identity — the primary action.
+
+            This slot used to hold an "Export brand" button with no `onClick`:
+            it rendered as the main thing to do and did nothing. Opening the
+            presentation is what someone reaching for a big primary action
+            beside their brand actually wants, so it stays primary; the export
+            is now real and sits beside it.
           */}
           <button
             type="button"

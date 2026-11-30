@@ -13,7 +13,7 @@ import type {
 } from './mockBrand';
 import { hexToName } from './colorNames';
 import { NEUTRAL_RAMP } from './neutralRamp';
-import { suggestIconsForBrand } from '@/features/brand-kit/data/suggestIcons';
+import { suggestIconsForBrandRecord } from '@/features/brand-kit/data/suggestIcons';
 import { resolveBrandLogo } from '@/shared/hooks/useBrandLogo';
 import type { LogoRole } from '@/shared/types/brandAssets';
 
@@ -49,7 +49,7 @@ export function brandToMockBrand(brand: Brand): MockBrand {
     colors: mapColors(brand),
     fonts: mapFonts(brand),
     icons: mapIcons(brand),
-    photos: mapPhotos(brand),
+    photos: mapPhotos(brand, canonical),
     websites: mapWebsites(brand, canonical),
     voice: mapVoice(brand),
     about: mapAbout(canonical),
@@ -397,19 +397,24 @@ function mapColors(brand: Brand): MockBrand['colors'] {
  *  empty. Names come back as `fi-rr-*` — IconsMarquee renders those
  *  via the UICONS font. */
 function mapIcons(brand: Brand): string[] {
-  const g = brand.guidelines;
-  const text = [
-    brand.name,
-    brand.audience,
-    brand.tone,
-    g?.strategy?.positioning,
-    g?.strategy?.vision,
-    g?.strategy?.mission,
-    ...(g?.aboutSections ?? []).map((s) => `${s.title} ${s.content}`),
-  ]
-    .filter((s): s is string => Boolean(s && s.trim()))
-    .join(' ');
-  return suggestIconsForBrand(text, 50);
+  // Shared with the brand export, so the zip holds the icons shown here.
+  return suggestIconsForBrandRecord(brand, 50);
+}
+
+/**
+ * The weights a typeface has, as the card reads them.
+ *
+ * Uploaded files know their own weight names ("Regular", "Bold"), which is what
+ * a person reads; the token's numeric weights are the fallback. Reading only
+ * the numbers labelled an uploaded Bold-and-Regular family "700 · 400" — or,
+ * before files were written at all, "Regular" whatever was uploaded.
+ */
+function weightsLabel(
+  t: { weights?: Array<number | string>; files?: Array<{ weight: string }> } | undefined,
+): string | undefined {
+  const named = [...new Set((t?.files ?? []).map((f) => f.weight).filter(Boolean))];
+  if (named.length) return named.join(' · ');
+  return t?.weights?.length ? t.weights.join(' · ') : undefined;
 }
 
 function mapFonts(brand: Brand): BrandFont[] {
@@ -422,7 +427,7 @@ function mapFonts(brand: Brand): BrandFont[] {
       id: 'primary',
       family: primary,
       role: 'Display',
-      weights: brand.typography?.primary?.weights?.join(' · ') ?? 'Regular',
+      weights: weightsLabel(brand.typography?.primary) ?? 'Regular',
       ...(brand.typography?.primary?.files
         ? { files: brand.typography.primary.files }
         : {}),
@@ -433,7 +438,7 @@ function mapFonts(brand: Brand): BrandFont[] {
       id: 'secondary',
       family: secondary,
       role: 'Text',
-      weights: brand.typography?.secondary?.weights?.join(' · ') ?? 'Regular · Medium · SemiBold',
+      weights: weightsLabel(brand.typography?.secondary) ?? 'Regular · Medium · SemiBold',
       ...(brand.typography?.secondary?.files
         ? { files: brand.typography.secondary.files }
         : {}),
@@ -442,7 +447,30 @@ function mapFonts(brand: Brand): BrandFont[] {
   return fonts;
 }
 
-function mapPhotos(brand: Brand): BrandPhoto[] {
+/** Every Library id the logo system points at, in any role. */
+function logoAssetIds(c: CanonicalBrand): Set<string> {
+  const ids = new Set<string>();
+  const walk = (v: unknown) => {
+    if (!v || typeof v !== 'object') return;
+    const id = (v as { assetId?: unknown }).assetId;
+    if (typeof id === 'string') ids.add(id);
+    for (const child of Object.values(v)) walk(child);
+  };
+  walk(c.identity?.logos);
+  return ids;
+}
+
+function mapPhotos(brand: Brand, c: CanonicalBrand): BrandPhoto[] {
+  /*
+   * A file the logo system points at is a LOGO, whatever the Library row says.
+   *
+   * Onboarding stores material before the classifier has placed anything, so a
+   * brand's logo could land as `category: 'photo'` and then never be written
+   * again — and Photography showed the logo a second time. The writer now
+   * rewrites the row when the role arrives; this keeps every brand made before
+   * that from carrying the duplicate.
+   */
+  const logos = logoAssetIds(c);
   // `brandAssets` entries are BrandAsset-shaped (kind + formats), NOT the
   // legacy Asset shape (type + url) — reading `.type`/`.url` here is why
   // onboarding-uploaded photos never showed in Photography.
@@ -453,7 +481,8 @@ function mapPhotos(brand: Brand): BrandPhoto[] {
         // Links get migrated with the fallback kind 'image' — their role
         // ('reference') tells them apart from real photos.
         a.role !== 'reference' &&
-        !String(a.role ?? '').startsWith('logo'),
+        !String(a.role ?? '').startsWith('logo') &&
+        !logos.has(a.id),
     )
     .slice(0, 6);
   const slots: BrandPhoto['slot'][] = ['A', 'B', 'C', 'D', 'E', 'F'];

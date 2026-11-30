@@ -11,14 +11,15 @@ import type { IdentityImage, IdentityModel } from '../identityModel';
 import type { IdentityRegister } from '../identityRegister';
 import { useGround } from '../identityContext';
 import { pickLogoOnBackground } from '@/shared/brand/logoOnBackground';
-import { DownloadPill, Section, SplitHeader } from '../components/primitives';
+import { Section, SplitHeader } from '../components/primitives';
 import { useReveal } from '../motion/useReveal';
 import { useScrollVar } from '../motion/useScrollVar';
 import { Letters } from '../motion/Letters';
 import { SocialApplications } from './Applied';
-import { downloadAllColours, downloadAllLogos, fetchAsBlob } from '../download/identityDownloads';
+import { downloadAllColours, downloadAllLogos, downloadImage } from '../download/identityDownloads';
 import { downloadCompleteIdentity } from '../download/identityBundle';
-import { downloadBlob, slugify } from '@/features/setup/utils/downloads';
+import { BundlePill } from '../download/DownloadButtons';
+import { useFileDownload } from '../download/useDownload';
 
 export function Voice({ model }: { model: IdentityModel }) {
   const { tone, doList, dontList, examples } = model.voice;
@@ -155,14 +156,18 @@ function PhotoTile({
   // The frame holds still; the picture inside it drifts. Overscaled by design
   // so the drift never exposes an edge.
   const drift = useScrollVar('travel');
-  const grab = async () => {
-    const blob = await fetchAsBlob(image.url);
-    if (blob) downloadBlob(blob, `${slugify(brandName)}-${slugify(image.name)}`);
-  };
+  const grab = useFileDownload(image.name, () => downloadImage(brandName, image));
   return (
     <figure className="bi-photo" data-shape={shape} {...reveal}>
       <img src={image.url} alt={image.name} loading="lazy" {...drift} />
-      <button type="button" className="bi-photo-grab" onClick={() => void grab()} aria-label={`Download ${image.name}`}>
+      <button
+        type="button"
+        className="bi-photo-grab"
+        onClick={grab.start}
+        disabled={grab.busy}
+        aria-busy={grab.busy || undefined}
+        aria-label={`Download ${image.name}`}
+      >
         ⤓
       </button>
     </figure>
@@ -206,12 +211,17 @@ function AssetTile({
   delay: number;
 }) {
   const reveal = useReveal({ delay });
-  const grab = async () => {
-    const blob = await fetchAsBlob(item.url);
-    if (blob) downloadBlob(blob, `${slugify(brandName)}-${slugify(item.name)}`);
-  };
+  const grab = useFileDownload(item.name, () => downloadImage(brandName, item));
   return (
-    <button type="button" className="bi-asset" onClick={() => void grab()} title={`Download ${item.name}`} {...reveal}>
+    <button
+      type="button"
+      className="bi-asset"
+      onClick={grab.start}
+      disabled={grab.busy}
+      aria-busy={grab.busy || undefined}
+      title={`Download ${item.name}`}
+      {...reveal}
+    >
       <img src={item.url} alt={item.name} loading="lazy" />
       <span className="bi-asset-name">{item.name}</span>
     </button>
@@ -230,18 +240,22 @@ export function Downloads({ model }: { model: IdentityModel }) {
         body="Everything above, in one file — or grab any single piece from the section it belongs to."
       />
       <div className="bi-download-row" {...head}>
-        <DownloadPill onClick={() => void downloadCompleteIdentity(model)}>
+        <BundlePill
+          what="brand identity"
+          showProgress
+          build={(onProgress) => downloadCompleteIdentity(model, { onProgress })}
+        >
           Download complete identity
-        </DownloadPill>
+        </BundlePill>
         {model.logo.present && (
-          <DownloadPill ghost onClick={() => void downloadAllLogos(model)}>
+          <BundlePill ghost what="logos" build={() => downloadAllLogos(model)}>
             Logos
-          </DownloadPill>
+          </BundlePill>
         )}
         {model.colour.present && (
-          <DownloadPill ghost onClick={() => void downloadAllColours(model)}>
+          <BundlePill ghost what="palette" build={() => downloadAllColours(model)}>
             Palette
-          </DownloadPill>
+          </BundlePill>
         )}
       </div>
     </Section>

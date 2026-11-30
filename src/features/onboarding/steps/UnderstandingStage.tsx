@@ -21,7 +21,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Finding, Stage } from '../understanding/stages';
 import { MINIMUM_BEAT_MS } from '../understanding/stages';
-import { UnderstandingMark } from '../components/UnderstandingMark';
+import { ProcessingMark, SETTLE_MS } from '../components/ProcessingMark';
+import { TypedLine } from '../components/TypedLine';
+import './understandingStage.css';
 
 export interface UnderstandingStageProps {
   brandName: string;
@@ -40,10 +42,21 @@ export interface UnderstandingStageProps {
  */
 const STAGE_MS = 760;
 
+/**
+ * Once the mark has landed, the screen steps back before the review arrives —
+ * long enough to read as an ending, short enough not to read as a wait.
+ */
+const LEAVE_MS = 520;
+/** The landing pulse gets a moment before the exit starts. */
+const LANDED_HOLD_MS = 220;
+
+type Phase = 'working' | 'settling' | 'leaving';
+
 export function UnderstandingStage({ brandName, stages, work, onDone }: UnderstandingStageProps) {
   const [index, setIndex] = useState(0);
   const [active, setActive] = useState<number[]>([]);
   const [findings, setFindings] = useState<Finding[]>([]);
+  const [phase, setPhase] = useState<Phase>('working');
   const finished = useRef(false);
 
   useEffect(() => {
@@ -85,7 +98,22 @@ export function UnderstandingStage({ brandName, stages, work, onDone }: Understa
           if (cancelled || finished.current) return;
           finished.current = true;
           setActive(stages.map((s) => s.node));
-          onDone();
+          // The ending is choreographed, and timed here rather than by the
+          // animation, so the hand-off never depends on frames being painted:
+          // the mark spins down and lands, then the screen steps back, then
+          // the next panel takes over.
+          setPhase('settling');
+          timers.push(
+            window.setTimeout(() => {
+              if (cancelled) return;
+              setPhase('leaving');
+              timers.push(
+                window.setTimeout(() => {
+                  if (!cancelled) onDone();
+                }, LEAVE_MS),
+              );
+            }, SETTLE_MS + LANDED_HOLD_MS),
+          );
         }, wait),
       );
     });
@@ -99,17 +127,19 @@ export function UnderstandingStage({ brandName, stages, work, onDone }: Understa
   }, []);
 
   const current = stages[Math.min(index, stages.length - 1)];
+  const line =
+    phase === 'working'
+      ? current?.label ?? 'Preparing your brand system'
+      : 'Your brand is ready';
 
   return (
-    <div className="onb-proc" role="status" aria-live="polite">
-      <UnderstandingMark active={active} />
+    <div className={`onb-proc is-${phase}`} role="status" aria-live="polite">
+      <ProcessingMark active={active} settling={phase !== 'working'} />
 
       <div className="onb-proc-copy">
-        {/* Keyed so each stage's copy animates in rather than swapping text
+        {/* Keyed so each line types in afresh rather than swapping text
             inside a static node. */}
-        <p className="onb-proc-line" key={current?.id ?? 'idle'}>
-          {current?.label ?? 'Preparing your brand system'}
-        </p>
+        <TypedLine className="onb-proc-line" key={phase === 'working' ? current?.id ?? 'idle' : 'ready'} text={line} />
         <p className="onb-proc-sub">{brandName}</p>
       </div>
 

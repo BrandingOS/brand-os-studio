@@ -13,7 +13,7 @@
  */
 import type { IdentityColour, IdentityFont, IdentityModel } from '../identityModel';
 import type { IdentityRegister } from '../identityRegister';
-import { CopyableValue, DownloadPill, RuleCard, Section, SplitHeader } from '../components/primitives';
+import { CopyableValue, RuleCard, Section, SplitHeader } from '../components/primitives';
 import { useReveal } from '../motion/useReveal';
 import { useScrollVar } from '../motion/useScrollVar';
 import { FontCards } from './FontCards';
@@ -27,6 +27,8 @@ import {
   downloadFont,
   downloadLogo,
 } from '../download/identityDownloads';
+import { BundlePill, FilePill } from '../download/DownloadButtons';
+import type { BundleReport } from '../download/bundleParts';
 
 /**
  * The mark, placed on every ground the brand owns.
@@ -104,14 +106,17 @@ export function LogoSystem({
            */
           specimenGround={logo.def.tone}
           action={
-            <DownloadPill onClick={() => void downloadLogo(model.name, logo)}>
+            <FilePill
+              what={`the ${logo.def.label} logo`}
+              save={() => downloadLogo(model.name, logo)}
+            >
               Download
-            </DownloadPill>
+            </FilePill>
           }
           specimen={<img src={logo.url} alt={`${model.name} ${logo.def.label}`} />}
         />
       ))}
-      <SectionBundle onClick={() => void downloadAllLogos(model)} label="Download all logos" />
+      <SectionBundle what="logos" build={() => downloadAllLogos(model)} label="Download all logos" />
     </Section>
   );
 }
@@ -213,7 +218,7 @@ export function Colour({
           because they are colour, below the swatches because they are not
           values the brand decided. */}
       <GradientField register={register} />
-      <SectionBundle onClick={() => void downloadAllColours(model)} label="Download palette" />
+      <SectionBundle what="palette" build={() => downloadAllColours(model)} label="Download palette" />
     </Section>
   );
 }
@@ -336,11 +341,15 @@ function FontCard({
         </span>
       }
       action={
-        // Nothing to hand over when the brand only NAMED a family — a zip
-        // containing a font's name is not a font.
-        hasFiles ? (
-          <DownloadPill onClick={() => void downloadFont(model.name, font)}>Download</DownloadPill>
-        ) : undefined
+        // Offered for every family. The brand's own files when it uploaded
+        // them; otherwise the family from Google Fonts. A face that is neither
+        // says so when asked — never a zip with a font's name in it.
+        <BundlePill
+          what={`${font.token.family} typeface`}
+          build={() => downloadFont(model.name, font)}
+        >
+          Download
+        </BundlePill>
       }
       specimen={
         <div className="bi-type-sample" style={{ fontFamily: family }}>
@@ -356,13 +365,21 @@ function FontCard({
 }
 
 /** A bundle scoped to the section it closes. */
-function SectionBundle({ onClick, label }: { onClick: () => void; label: string }) {
+function SectionBundle({
+  what,
+  build,
+  label,
+}: {
+  what: string;
+  build: () => Promise<BundleReport>;
+  label: string;
+}) {
   const reveal = useReveal();
   return (
     <div className="bi-section-bundle" {...reveal}>
-      <DownloadPill onClick={onClick} ghost>
+      <BundlePill what={what} build={build} ghost>
         {label}
-      </DownloadPill>
+      </BundlePill>
     </div>
   );
 }

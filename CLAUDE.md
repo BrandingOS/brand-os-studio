@@ -906,6 +906,237 @@ brand-kit-next only):**
 7. Kit state is local-only until a backend `KitStateRepository`
    implementation lands (interface ready in `kit/repository.ts`).
 
+## Brand export — one bundle (`features/brand-identity/download/`, 2026-11-26)
+
+**There is ONE "export the brand": the Brand Identity bundle.** Setup's
+"Export brand" button and the Identity page's "Download complete identity"
+save the same zip, built from the canonical brand (`buildIdentityModel`).
+The other exporters are narrower or older and are NOT the brand export:
+Setup's per-section zips (`SetupPage.handleExportSection`), Brand Kit's
+"Export kit" (`brand-kit/data/kitExport.ts`), Classic's
+`brand-kit-alt/bulkExport.ts`, and the legacy `shared/services/exportService.ts`.
+Do not add a sixth; extend the bundle.
+
+```
+<brand>-brand-identity.zip
+  README.txt · brand.json · brand-guide.md
+  logos/        each variant AS UPLOADED, plus logos/png/<variant>-{500,1000,2000}.png
+  colours/      svg/ png/ jpg/ — every colour in all three, named <role>-<HEX>
+                palette.svg / .png / .jpg (the sheet) + palette.css / .scss / .json
+  icons/        svg/ png/ jpg/ — the brand's fifty icons in all three, + icons.svg
+  fonts/        <family>/ — uploaded files, else the family from Google Fonts
+  photography/  assets/<folder>/
+```
+
+Rules that bind:
+
+- **One builder per kind of file** (`bundleParts.ts` — `addLogos`, `addColours`,
+  `addIcons`, `addFont(s)`, `addImages`). The complete bundle, a section zip and
+  a single download all call the same one, so a piece is byte-identical to its
+  twin in the bundle. A test pins "all logos" against the bundle's `logos/`
+  folder.
+- **Everything the brand holds is in `brand.json`.** A test walks every leaf of
+  the canonical `identity` and `businessInfo` and fails when one is missing from
+  the file, so a field added to the model cannot be silently left out of the
+  export. `brand-guide.md` is the same content written for a person; the README
+  carries the links (FIND US) and the list of what could not be included.
+- **A brand's icons are DERIVED, never stored.**
+  `brand-kit/data/suggestIcons.ts → suggestIconsForBrandRecord(brand)` is the one
+  definition of the set: Setup's marquee, the Brand Kit and the export all call
+  it, so the zip holds the icons the user saw. It reads the CANONICAL brand
+  (industry, what it sells, summary, mission, positioning, audience, values,
+  About) as well as the legacy mirror — reading `guidelines.strategy` alone gave
+  every brand made in onboarding the starter pack. Its loose match is a PREFIX
+  of ≥4 letters; as a substring it matched the catalogue's one-letter parts and
+  a brand called "Meridian" was handed twenty `braille-a` / `circle-d` tiles.
+  The tokenizer is Latin-only: a brand described in Arabic gets the starter
+  pack. Icons added or removed by hand in Setup are session-only and are not in
+  the export.
+- **Icons are drawn as real paths** (`brand-kit/data/iconExport.ts →
+  renderIconSet`): the name resolves to a codepoint through the UICONS
+  stylesheet, opentype.js reads that glyph's outline out of the font, and the
+  PNG/JPG are cut from that SVG. A font that failed to download is NOT cached —
+  remembering it would disable every icon export until the page is reloaded.
+- **A fetched typeface ships as installable TTF** (`setup/utils/downloads.ts →
+  fetchGoogleFontPackage`). The TTFs come from Fontsource (`api.fontsource.org`
+  + its jsDelivr CDN, both `Access-Control-Allow-Origin: *`), one per weight and
+  style in the family's default subset; woff2 from Google rides beside them for
+  the web. It used to ask google-webfonts-helper, which sends NO CORS header — in
+  a browser that failed every time and users got woff2 files they could not
+  install. Pinned against the real network in
+  `setup/utils/__tests__/googleFontPackage.browser.test.ts`.
+- **A typeface with no files of its own adopts its Library files**
+  (`identityModel → libraryFilesFor`, matched by `parseFontName` family key).
+  Brands onboarded before uploaded fonts carried their files have them in the
+  Library as documents; they go to `fonts/<family>/` and leave Documents.
+- **Never `canvas.toBlob` in a batch — `shared/utils/canvasBlob.ts`.** On the
+  main thread Chromium encodes PNG/JPEG in IDLE time, and
+  `OffscreenCanvas.convertToBlob` and `willReadFrequently` do not change that
+  (all three were measured). The Identity page animates for ever, so idle time
+  is scarce: fifty icons took 8–19s through `toBlob` and ~1s through
+  `toDataURL`, for the same bytes. It showed up as a second export that never
+  seemed to finish.
+- **Every write goes through `BundleWriter.put`.** It is the only thing that
+  makes "no path written twice" and "the report lists exactly what exists"
+  true together. Never call `zip.file` directly.
+- **A file's name is not `slugify`'d.** `fileNames.ts` splits the extension off
+  first (`hero.jpg` once became `hero-jpg`), keeps letters in every script
+  (`\p{L}` — the shared ASCII `slugify` turned every Arabic name into `item`
+  and the files then overwrote each other), and the path ledger is
+  case-insensitive because a zip unpacks onto filesystems that are.
+- **No download is `void`.** A single file resolves `true`/`false`; a zip
+  resolves a `BundleReport` (`written` / `skipped`). `useBundleDownload` /
+  `useFileDownload` turn that into one-run-at-a-time, a busy state and a toast
+  that is true: complete, *short by N items* (a warning that names them — never
+  a success), or not downloaded. The same list is printed in the zip's README.
+  Nothing written ⇒ nothing saved; an empty zip looks like success.
+- **`fetchAsBlob` never throws and never hangs** — `null` on failure, a 30s
+  deadline, and `data:` urls are decoded locally (no network, no CSP, offline).
+- **PNG twins follow the drawing's shape** (`renderPng.ts`): the long edge is
+  the size, an SVG's size is read from its markup and written back before
+  decoding (a sizeless SVG is 300×150 to a browser), and a bitmap is never
+  enlarged. Do not reuse the square rasterizers for this.
+- **`brand.json` and the README are written LAST**, because they name real
+  paths and real omissions.
+- **Setup flushes a pending save before exporting.** The export reads the
+  STORED brand and Setup holds an edit for 400ms; without the flush the zip is
+  of the brand before the edit. `useIdentityExport` then reads the store's live
+  copy and loads the Library itself.
+- **A Library row is material only if its url is a file.**
+  `identityMaterial.ts` drops rows whose `url` is not `http(s):`, `data:`,
+  `blob:` or a path — `syncSetupLibrary` writes each icon NAME (`fi-rr-star`) as
+  an asset url, and those rows used to reach the export as unreadable "files".
+- Everything outside the module is injectable (`BundleDeps`: `fetchBlob`,
+  `renderPngs`, `renderRaster`, `renderIcons`, `listIcons`, `fetchFontPackage`,
+  `save`) — tests withhold a file, or the icon font, to prove the bundle says so.
+- Tests: `download/__tests__/*.test.ts(x)` (unit),
+  `download/__tests__/renderPng.browser.test.ts` (real canvas),
+  `brand-kit/data/suggestIcons.test.ts`,
+  `brand-kit/data/renderIconSet.browser.test.ts` (the real font),
+  `shared/utils/__tests__/canvasBlob.browser.test.ts`,
+  `__tests__/identityDownloads.browser.test.tsx` (presses the buttons and
+  unpacks the zip — its icon-font describe must stay FIRST in the file: once
+  the font is fetched it is kept for the session and cannot be made to fail),
+  `features/setup/__tests__/exportBrand.browser.test.tsx`.
+
+**Not in the bundle, by design:** Brand Kit deliverables (stationery, social,
+decks), the Guideline document, and designs — they are separate lifecycles with
+their own exports. **Not built, and known:** favicons; a PDF guide; Arabic
+keywords for the icon suggester. **Pre-existing, left alone:** Setup's own
+per-section Icons zip looks names up in `ICON_MAP` and comes out empty for
+`fi-rr-*` names, and `syncSetupLibrary` still writes icon names as Library urls
+(only the read side is guarded).
+
+## Logo vectorizer — PNG → SVG, exact (`features/vectorizer/`, 2026-11-29)
+
+Free, in the browser, no server. Test bench at **`/tools/vectorizer`** (drop
+logos, side-by-side / swipe / difference views at up to 8×, measured match, what
+the outline was recognised as, the same file through the engines it replaces).
+The older `/tools/logo-to-svg` (imagetracerjs, 8 colours, downscaled to 1024px)
+and Logo Maker's upload still use the old pass; moving them onto `engine/` is
+the next step, not done.
+
+```
+PNG ─▶ palette.ts   inks from FLAT pixels only, each named by its most
+                    frequent EXACT colour (never an average) → same hex
+    ─▶ coverage.ts  every edge pixel = two inks + a ratio; one field per ink
+    ─▶ contour.ts   signedField: each edge pixel's distance to its edge, EXACT
+                    for a straight edge at any angle → marching squares
+    ─▶ shape.ts     what the outline IS: straight lines, circles/arcs, smooth
+                    Béziers, corners placed where their two sides would meet
+    ─▶ refine.ts    each doubtful corner drawn sharp AND rounded; the pixels
+                    around it choose
+    ─▶ vectorize.ts the SVG drawn back and compared with the original
+```
+
+**The rule that outranks the rest: an outline is made of clean things, never of
+points to stay close to.** Two versions failed here by getting this wrong, and
+both scored well while looking bad:
+
+- The first fitter stayed close to the traced points: stems leaned, corners
+  were cut off at an angle, circles wobbled.
+- A "correction loop" then pushed the outline toward every differing pixel
+  (escalating to literal polylines where a difference persisted). It reached
+  zero visibly-different pixels on 15 of 16 logos — and produced edges made of
+  dozens of tiny straight segments, which is what the owner saw when zooming in
+  ("الحواف خشنه / مموجه / مقطوعه غلط"). **Matching the pixels at 1× is not the
+  goal. Being the right shape is — and the right shape then matches them.**
+  Never bring back a mode that emits short segments to chase pixels;
+  `__tests__/smoothness.ts` (`longestShortLineRun`) pins it.
+
+Rules that bind:
+- **Colour is decided by us, never by a tracer.** Every path is filled with an
+  exact palette ink. VTracer's colour mode merged a red mark and a dark
+  wordmark into one path of their AVERAGE colour.
+- **Edge position is computed, not interpolated** (`contour.insideDistance`):
+  a pixel's coverage plus its gradient direction give its distance to the edge
+  exactly (slab for axis-aligned, clipped corner for diagonal). Treating every
+  edge as axis-aligned was off by up to 0.07 px in a slow wave — enough to make
+  arcs read as runs of short lines. Now 0.025 px max, 0.004 rms on a disc.
+- **A line is a line only when something says so** (`shape.keepRealLines`): it
+  is long (≥ 20 px), or it ends at a corner / at another line at a real angle,
+  or the outline bends ≥ 20° just beyond it. Otherwise it is a flat piece of a
+  curve. This is not paranoia: **the program that exported the PNG drew its
+  curves as short straight segments**, so a gentle arc in the pixels really IS
+  a polygon (each facet straight to a few hundredths of a pixel), and read
+  literally it comes back as one. Same reason circles/arcs get
+  `roundTolerance` (grows with radius). A stretch that only passes the line
+  test after being cut to a fraction of itself is rejected (the shrink is
+  capped) — uncapped, every arc shrank into a facet.
+- **Lines are exact**: least squares over the whole support, snapped to
+  horizontal/vertical within 0.5°, endpoints at intersections.
+- **Corners** (`shape.findCorners`): a turn far sharper than the curvature
+  either side predicts (so a small circle has none), at two scales; the apex
+  is the point furthest from a WIDE chord (a second corner nearby drags the
+  detector by a few points — a narrow search put the corner 1.5 px along the
+  next edge). The sharp reading continues both sides (line, or circle through
+  the last clean points) until they cross; the points nearest a corner are
+  trimmed first because antialiasing rounds them, more for acute angles. A
+  pointed calligraphic tip is the same thing.
+- **The other reading of a doubtful corner is a SMOOTH join** (shared tangent,
+  or a fillet tangent to both lines), never a kink at the traced apex. Sharp is
+  kept unless smooth is clearer by `max(0.06, 25%)` in the pixels around it.
+- **An arc growing out of a line joins it at the foot of the perpendicular
+  from the arc's centre** — exact tangency; the circle is read from the middle
+  of the run because its first points may still be on the line.
+- **Guards against hooks**: Bézier handles are capped at 0.6 of the stretch
+  they describe, and a tangent handed in from a continuation is dropped when it
+  disagrees with the points by > 70°. Both are what turn a 3-point run into a
+  loop.
+- **Layers**: drawn largest first; a lower ink runs under an upper one only
+  along the edge they share (`UNDER_REACH` px, fading with distance), so there
+  is no seam and no fringe where the upper ink borders the ground. A hidden
+  region wholly enclosed by the layer is filled (`fillEnclosed` — a background
+  is one rectangle, not a second outline of every glyph), and hidden stretches
+  of an outline are smoothed hard before fitting (`calmHidden`) — they follow
+  the upper edge pixel by pixel and cost hundreds of points otherwise.
+- **Nothing is upscaled**, and the fit tolerance scales with the outline's own
+  measured noise (a JPEG is not asked to be followed).
+- **`match` is the SHAPES, ink by ink** (`fidelity.geometryMatch`), not pixel
+  RGB (which counted an opaque background as "logo" and scored the same
+  mistake differently by contrast). `pixelsOff`/the heat map stay pixel-based.
+- **`vtracer-wasm` quirks** (kept only as the "VTracer (defaults)" comparison):
+  thresholds are RADIANS, every config field is required (a missing one panics
+  the wasm), `colorPrecision: 8` panics, and its loader looks for
+  `vtracer_bg.wasm` while the file is `vtracer.wasm` — pass the url. Potrace
+  was not used: one colour at a time, and GPL.
+- Gradients/photos cannot be flat vectors; the report says how much of the
+  image is unexplained instead of pretending.
+- Tests: `__tests__/shape.test.ts` (known geometry: square, rotated square,
+  disc, dot, ring, rounded rectangle, two-arc tip, stem-into-bowl, ellipse),
+  `edges.browser.test.ts` (Arabic calligraphy, circle + square),
+  `vectorize.browser.test.ts`, `vectorizerLab.browser.test.tsx`,
+  `benchmark.browser.test.ts` (needs the local `brand-vision/` dataset, skipped
+  without it): 16 real logos rendered to 256 px PNGs and compared with their
+  TRUE SVGs at 4× — **99.56%** vs VTracer 86.2% and imagetracerjs 92.4%, ~106
+  points per logo, no run of tiny segments longer than 1.
+
+**Known, not solved:** details about 3 px across in a small logo (the arm of
+Airbnb's "r" at 256 px wide) can still come out slightly wrong — a rounded
+notch for a sharp one; strokes thinner than a pixel never reach half coverage
+and are lost; overlapping-ink logos (PayPal) still carry more hidden points
+than they need; ellipses are fitted as curves, not recognised as ellipses.
+
 ## AI image generation — inside the design editor (2026-08-17, single-surface 2026-08-18)
 
 **There is ONE generation surface: the design editor's Generate panel.** Every
@@ -1698,6 +1929,33 @@ that true, each of them a bug that shipped once:
   the brand record. `SLOT_TO_ROLE` maps onboarding's owner-facing slot names to
   the model's artwork-facing roles (`dark` → `mono.white`, `mark` → `iconmark`,
   `vertical` → `stacked`); `custom:<name>` has no role and claims no slot.
+
+**The whole path is pinned by one test:**
+`features/onboarding/__tests__/dataFlow.browser.test.tsx` drops a logo, a
+photo, two weights of a typeface and two links on the REAL dropzone beside a
+brief, goes through processing and the review, presses Open my brand, and
+asserts every item where Setup reads it. Four leaks it found (2026-11-29), each
+now a rule:
+
+- **A logo's Library row follows its role.** Material is stored at Continue,
+  before the classifier places anything, so a logo first lands as `photo`. The
+  writer re-stores an item whose logo-ness changed, UPDATING the row it already
+  has (`storeMaterial(..., knownAssetId)`) — a logo is compressed differently, so
+  matching on the content hash alone would mint a second row. Setup's
+  Photography also skips any id the logo system points at, for brands made
+  before this.
+- **A moved logo vacates the role it left.** Writing only the new role left one
+  asset in two roles, and `migrateBrandToCurrent` de-duplicates that by keeping
+  the FIRST — so the move was undone on the next read. Only roles pointing at
+  this review's own material are vacated.
+- **An uploaded typeface carries its files.** The family alone made Setup
+  preview it in a fallback face and the export reach for Google Fonts. The
+  writer sends `files` (data urls, weight labels) and numeric `weights` with
+  the family, `applyProposals` passes them through, and Setup labels weights
+  from the files ("Regular · Bold").
+- **A new hex drops the old hex's rgb/cmyk/pantone** (`changeBrandColor`). They
+  are the colour written another way; every onboarded brand's primary kept the
+  placeholder's `rgb(138, 135, 126)`. Name and usage are kept.
 
 Two readers were wrong in the same way and are fixed: `brandToMockBrand.mapLogos`
 read `logoSystem.primary.url`, but a `LogoRef` is `{ assetId }` and never had a

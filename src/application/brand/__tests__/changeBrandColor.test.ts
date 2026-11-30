@@ -49,6 +49,36 @@ describe('Stage 2D — Color System end-to-end through the canonical stack', () 
     expect(saved.identity.colors.primary.name).toBe('Ink'); // metadata not wiped
   });
 
+  it('a new hex drops the old hex’s rgb/cmyk/pantone — they describe the old colour', async () => {
+    const repo = new InMemoryBrandRepository();
+    await repo.save(
+      makeCanonical({
+        identity: {
+          ...makeCanonical().identity,
+          colors: {
+            primary: { hex: '#8A877E', name: 'Ink', rgb: 'rgb(138, 135, 126)', cmyk: '0 2 9 46', pantone: 'Warm Gray 8' },
+          },
+        },
+      }),
+    );
+    const saved = await changeBrandPrimaryColor(repo, 'b1', '#F5B400');
+    expect(saved.identity.colors.primary).toEqual({ hex: '#F5B400', name: 'Ink' });
+  });
+
+  it('the same hex keeps all of its metadata', async () => {
+    const repo = new InMemoryBrandRepository();
+    await repo.save(
+      makeCanonical({
+        identity: {
+          ...makeCanonical().identity,
+          colors: { primary: { hex: '#111111', rgb: 'rgb(17, 17, 17)' } },
+        },
+      }),
+    );
+    const saved = await changeBrandPrimaryColor(repo, 'b1', '#111111');
+    expect(saved.identity.colors.primary.rgb).toBe('rgb(17, 17, 17)');
+  });
+
   it('a second consumer (e.g. Guidelines) reads the same canonical value', async () => {
     const repo = await seededRepo();
     await changeBrandPrimaryColor(repo, 'b1', '#00ff00');

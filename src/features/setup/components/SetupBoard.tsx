@@ -797,10 +797,12 @@ export function SetupBoard({
   const openLogoMenu = (
     e: React.MouseEvent,
     logo: MockBrand['logos'][number],
+    /** The tile the menu belongs to, when the event came from inside it. */
+    anchor?: HTMLElement | null,
   ) => {
     e.preventDefault();
     e.stopPropagation();
-    markAnchor(e.currentTarget as HTMLElement);
+    markAnchor(anchor ?? (e.currentTarget as HTMLElement));
     const items: ContextMenuState['items'] = [];
     if (onDownloadLogo) {
       items.push({
@@ -1286,7 +1288,19 @@ export function SetupBoard({
                 dangerouslySetInnerHTML={{ __html: logo.svg }}
                 style={{ display: 'block', width: '100%', height: '100%' }}
               />
-              <span className="logo-tile-name">{logo.label}</span>
+              {/* The role chip opens the same menu as a right-click on the
+                  tile — it is the visible way in to what right-click hides.
+                  Anchored on the TILE, so the tile lifts exactly as it does
+                  for a right-click, and the click never reaches the tile's
+                  own preview. */}
+              <span
+                className="logo-tile-name is-menu"
+                onClick={(e) =>
+                  openLogoMenu(e, logo, (e.currentTarget as HTMLElement).closest<HTMLElement>('.logo-tile'))
+                }
+              >
+                {logo.label}
+              </span>
               {(onDeleteLogo || onReplaceLogo) && (
                 <div className="logo-tile-actions">
                   {onReplaceLogo && (

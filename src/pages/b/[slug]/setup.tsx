@@ -11,6 +11,7 @@ import { syncSetupLibrary } from '@/features/setup/data/syncSetupLibrary';
 import { useService } from '@/core';
 import { SERVICE_KEYS, type IAssetsService } from '@/core/types/services';
 import { BrandNotFoundPanel } from '@/shared/components/BrandNotFoundPanel';
+import { useIdentityExport } from '@/features/brand-identity/download/useIdentityExport';
 
 /**
  * Brand-scoped Setup tab at /b/:slug/setup.
@@ -94,6 +95,11 @@ export default function BrandSetupPage() {
     [brand, updateBrand, assets, reproject, navigate, slug],
   );
 
+  // "Export brand" is the Brand Identity bundle — one export for the whole
+  // product. Wired here, where the real Brand is, and handed to Setup as a
+  // button's worth of state.
+  const exportBrand = useIdentityExport(brand);
+
   if (!brand) return <BrandNotFoundPanel slug={slug} isLoading={isLoading} />;
 
   return (
@@ -102,6 +108,7 @@ export default function BrandSetupPage() {
       brandId={brand.id}
       initialBrand={brandToMockBrand(brand)}
       onPersist={handlePersist}
+      exportBrand={exportBrand}
     />
   );
 }

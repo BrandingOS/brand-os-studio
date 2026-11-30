@@ -21,6 +21,7 @@ import { changeBrandStrategy } from '@/application/brand/changeBrandStrategy';
 import { changeBrandVisualStyle } from '@/application/brand/changeBrandVisualStyle';
 import { changeBusinessInfo } from '@/application/brand/changeBusinessInfo';
 import type { StyleDescriptor } from '@/domain/brand/identity';
+import type { FontTokenFile } from '@/shared/types/brandAssets';
 import { CARDINALITY } from '../vocabulary/vocabularies';
 import type { BusinessFacts, Proposal } from './proposals';
 
@@ -109,10 +110,23 @@ export async function applyProposals(
   // ── Typography ─────────────────────────────────────────────────────
   const typePaths: CoreFieldPath[] = ['typography.primary', 'typography.secondary'];
   const typeChanges: TypographyChanges = {};
-  const tp = by('typography.primary')?.value as { family?: string } | undefined;
-  const ts = by('typography.secondary')?.value as { family?: string } | undefined;
-  if (tp?.family) typeChanges.primary = { family: tp.family };
-  if (ts?.family) typeChanges.secondary = { family: ts.family };
+  // A typeface the user UPLOADED carries its files and weights. They go with
+  // the family or the brand names a font it cannot draw: Setup previews it in a
+  // fallback face and the export reaches for Google Fonts, which has never
+  // heard of a licensed typeface.
+  type TypeValue = { family?: string; files?: FontTokenFile[]; weights?: number[] };
+  const slot = (v: TypeValue | undefined) =>
+    v?.family
+      ? {
+          family: v.family,
+          ...(v.files?.length ? { files: v.files } : {}),
+          ...(v.weights?.length ? { weights: v.weights } : {}),
+        }
+      : undefined;
+  const tp = slot(by('typography.primary')?.value as TypeValue | undefined);
+  const ts = slot(by('typography.secondary')?.value as TypeValue | undefined);
+  if (tp) typeChanges.primary = tp;
+  if (ts) typeChanges.secondary = ts;
   if (Object.keys(typeChanges).length) {
     const touched = typePaths.filter((p) => by(p));
     try {

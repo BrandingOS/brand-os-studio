@@ -21,7 +21,7 @@ export default function BrandIdentityRoute() {
   const { slug } = useParams<{ slug: string }>();
   const { brand, isLoading } = useBrandFromSlug(slug);
   const assets = useService<IAssetsService>(SERVICE_KEYS.ASSETS);
-  const [material, setMaterial] = useState<IdentityMaterial>({ images: [], assetGroups: [] });
+  const [material, setMaterial] = useState<IdentityMaterial>({ images: [], assetGroups: [], fontFiles: [] });
 
   useEffect(() => {
     if (!brand?.id) return;
@@ -42,6 +42,7 @@ export default function BrandIdentityRoute() {
       brand={brand}
       images={material.images}
       assetGroups={material.assetGroups}
+      fontFiles={material.fontFiles}
       mode="studio"
       actions={<IdentityShareAction />}
     />

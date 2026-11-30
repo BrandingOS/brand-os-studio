@@ -192,20 +192,28 @@ async function fetchGoogleFontsWoff2(family: string): Promise<{
   }
 }
 
-type GwfhVariant = {
-  id: string;
-  fontStyle?: string;
-  fontWeight?: string;
-  ttf?: string;
-  woff?: string;
-  woff2?: string;
-  eot?: string;
+type FontsourceFont = {
+  id?: string;
+  defSubset?: string;
+  subsets?: string[];
+  variants?: Record<string, Record<string, Record<string, { url?: { ttf?: string } }>>>;
 };
 
-/** Fetch desktop-installable TTF files from the google-webfonts-helper
- *  service. Returns files per variant named Family-Weight[Italic].ttf.
- *  Null on failure — callers should fall back to woff2-only. */
-async function fetchGwfhTtf(family: string): Promise<{
+/**
+ * Desktop-installable TTF files for a Google font, from Fontsource.
+ *
+ * This used to ask google-webfonts-helper (gwfh.mranftl.com). That service
+ * answers without an `Access-Control-Allow-Origin` header, so a BROWSER can
+ * never read its reply — the request failed every time, the export fell back
+ * to the woff2 web files alone, and a woff2 cannot be installed on a computer.
+ * Fontsource's API and its jsDelivr CDN both answer `*`.
+ *
+ * One file per weight and style, cut to the family's default subset (Latin for
+ * nearly every family): Fontsource ships fonts per subset, and two files of one
+ * weight in different subsets would fight each other once installed.
+ * Null on failure — callers fall back to woff2-only.
+ */
+async function fetchFontsourceTtf(family: string): Promise<{
   files: Array<{ name: string; blob: Blob }>;
   variants: Array<{
     family: string;
@@ -214,57 +222,58 @@ async function fetchGwfhTtf(family: string): Promise<{
     ttfName: string | null;
   }>;
 } | null> {
-  const slug = family.toLowerCase().replace(/\s+/g, '-');
+  const id = family.trim().toLowerCase().replace(/\s+/g, '-');
   try {
-    const res = await fetch(
-      `https://gwfh.mranftl.com/api/fonts/${encodeURIComponent(slug)}?subsets=latin`,
-    );
+    const res = await fetch(`https://api.fontsource.org/v1/fonts/${encodeURIComponent(id)}`);
     if (!res.ok) return null;
-    const data = (await res.json()) as {
-      family?: string;
-      variants?: GwfhVariant[];
-    };
-    const variantsRaw = data.variants ?? [];
-    if (variantsRaw.length === 0) return null;
+    const data = (await res.json()) as FontsourceFont;
+    const byWeight = data.variants ?? {};
+    const subset =
+      data.defSubset && data.subsets?.includes(data.defSubset)
+        ? data.defSubset
+        : data.subsets?.includes('latin')
+          ? 'latin'
+          : data.subsets?.[0];
+    if (!subset) return null;
+
     const prefix = familyToFilePrefix(family);
-    const files: Array<{ name: string; blob: Blob }> = [];
-    const variants: Array<{
-      family: string;
-      weight: number;
-      italic: boolean;
-      ttfName: string | null;
-    }> = [];
-    for (const v of variantsRaw) {
-      const weight = parseInt(v.fontWeight ?? '400', 10) || 400;
-      const italic = (v.fontStyle ?? 'normal') === 'italic';
-      const label =
-        (WEIGHT_LABELS[weight] ?? String(weight)) + (italic ? 'Italic' : '');
-      const ttfName = `${prefix}-${label}.ttf`;
-      let storedName: string | null = null;
-      if (v.ttf) {
-        try {
-          const r = await fetch(v.ttf);
-          if (r.ok) {
-            const buf = await r.arrayBuffer();
-            files.push({
-              name: ttfName,
-              blob: new Blob([buf], { type: 'font/ttf' }),
-            });
-            storedName = ttfName;
-          }
-        } catch {
-          /* skip variant on network failure */
-        }
+    const planned: Array<{ weight: number; italic: boolean; url: string | undefined; name: string }> = [];
+    for (const [w, styles] of Object.entries(byWeight)) {
+      const weight = parseInt(w, 10) || 400;
+      for (const [style, subsets] of Object.entries(styles ?? {})) {
+        const italic = style === 'italic';
+        const label = (WEIGHT_LABELS[weight] ?? String(weight)) + (italic ? 'Italic' : '');
+        planned.push({ weight, italic, url: subsets?.[subset]?.url?.ttf, name: `${prefix}-${label}.ttf` });
       }
-      variants.push({ family, weight, italic, ttfName: storedName });
     }
-    return { files, variants };
+    planned.sort((a, b) => a.weight - b.weight || Number(a.italic) - Number(b.italic));
+    if (planned.length === 0) return null;
+
+    const fetched = await Promise.all(
+      planned.map(async (p) => {
+        if (!p.url) return null;
+        try {
+          const r = await fetch(p.url);
+          if (!r.ok) return null;
+          return new Blob([await r.arrayBuffer()], { type: 'font/ttf' });
+        } catch {
+          return null; /* skip variant on network failure */
+        }
+      }),
+    );
+    const files: Array<{ name: string; blob: Blob }> = [];
+    const variants = planned.map((p, i) => {
+      const blob = fetched[i];
+      if (blob) files.push({ name: p.name, blob });
+      return { family, weight: p.weight, italic: p.italic, ttfName: blob ? p.name : null };
+    });
+    return files.length ? { files, variants } : null;
   } catch {
     return null;
   }
 }
 
-/** Build a fonts.css from gwfh variants that references both the local
+/** Build a fonts.css from the TTF variants that references both the local
  *  TTF and (if present) the local WOFF2 files. WOFF2 is preferred by
  *  browsers because of size; TTF is the desktop-installable fallback. */
 function buildCombinedFontCss(
@@ -317,7 +326,7 @@ export async function fetchGoogleFontPackage(family: string): Promise<{
   googleCssFallback: string | null;
 } | null> {
   const [ttfPkg, woff2Pkg] = await Promise.all([
-    fetchGwfhTtf(family),
+    fetchFontsourceTtf(family),
     fetchGoogleFontsWoff2(family),
   ]);
   const ttfFiles = ttfPkg?.files ?? [];

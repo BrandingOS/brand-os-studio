@@ -6,37 +6,59 @@
  * bundle is offered per SECTION as well as for the whole identity, because
  * people want "all the logos" far more often than they want "everything".
  *
- * Built on `downloadBlob` and `buildZip`, the utilities the rest of the product
- * already downloads through. A fourth implementation of objectURL-plus-anchor
- * is how a codebase ends up with four subtly different filename conventions.
+ * Every piece is written by the builders in `bundleParts`, the same ones the
+ * complete bundle calls. A fourth implementation of "how a logo is saved" is
+ * how a codebase ends up with four subtly different filename conventions.
+ *
+ * **Every function here says how it went.** A single file resolves `true` or
+ * `false`; a zip resolves a report of what it held and what it could not get.
+ * None of them is `void` any more: a download that quietly did nothing is the
+ * failure this module used to have, and the only way a button can tell the
+ * user is if it is told first.
  */
-import { buildZip, downloadBlob, slugify } from '@/features/setup/utils/downloads';
-import type { IdentityColour, IdentityFont, IdentityLogo, IdentityModel } from '../identityModel';
+import type { IdentityColour, IdentityFont, IdentityImage, IdentityLogo, IdentityModel } from '../identityModel';
+import { colourSvgMarkup } from './bundleDocs';
+import {
+  BundleWriter,
+  addColours,
+  addFont,
+  addLogos,
+  imageFileName,
+  resolveDeps,
+  type BundleDeps,
+  type BundleReport,
+} from './bundleParts';
+import { bundleFileName, extensionFor, fileSlug } from './fileNames';
 
-/** Fetches a url — remote, or a `data:` URL — as bytes. Null if unreadable. */
-export async function fetchAsBlob(url: string): Promise<Blob | null> {
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    return await res.blob();
-  } catch {
-    return null;
-  }
+export { fetchAsBlob } from './fetchBlob';
+export type { BundleReport };
+
+export type DownloadOptions = Partial<BundleDeps>;
+
+/**
+ * Save what the writer holds — or nothing, when it holds nothing.
+ *
+ * An empty zip is worse than no download: it looks like success, opens to a
+ * blank folder, and sends the user hunting for files that were never there.
+ */
+async function saveZip(w: BundleWriter, fileName: string, deps: BundleDeps): Promise<BundleReport> {
+  const report = w.report(fileName);
+  if (report.written.length > 0) deps.save(await w.toBlob(), fileName);
+  return report;
 }
 
-/** The extension a url implies. Data URLs carry their type in the header. */
-export function extensionOf(url: string, fallback = 'png'): string {
-  const data = /^data:image\/([a-z0-9+]+)/i.exec(url);
-  if (data) return data[1].replace('svg+xml', 'svg');
-  const path = /\.([a-z0-9]+)(?:\?|$)/i.exec(url);
-  return path ? path[1].toLowerCase() : fallback;
-}
-
-export async function downloadLogo(brandName: string, logo: IdentityLogo): Promise<void> {
-  const blob = await fetchAsBlob(logo.url);
-  if (!blob) return;
-  const ext = extensionOf(logo.url, logo.format || 'png');
-  downloadBlob(blob, `${slugify(brandName)}-${slugify(logo.def.label)}.${ext}`);
+/** One logo, as the file the brand uploaded. False when it could not be read. */
+export async function downloadLogo(
+  brandName: string,
+  logo: IdentityLogo,
+  options: DownloadOptions = {},
+): Promise<boolean> {
+  const deps = resolveDeps(options);
+  const blob = await deps.fetchBlob(logo.url);
+  if (!blob) return false;
+  const ext = extensionFor({ url: logo.url, mime: blob.type, fallback: logo.format || 'png' });
+  deps.save(blob, bundleFileName(brandName, logo.def.label, ext));
+  return true;
 }
 
 /**
@@ -48,64 +70,60 @@ export async function downloadLogo(brandName: string, logo: IdentityLogo): Promi
  * and renamed.
  */
 export function colourSvg(colour: IdentityColour): Blob {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <title>${colour.hex}</title>
-  <rect width="512" height="512" fill="${colour.hex}"/>
-</svg>`;
-  return new Blob([svg], { type: 'image/svg+xml' });
+  return new Blob([colourSvgMarkup(colour)], { type: 'image/svg+xml' });
 }
 
-export function downloadColour(brandName: string, colour: IdentityColour): void {
-  downloadBlob(
-    colourSvg(colour),
-    `${slugify(brandName)}-${slugify(colour.role)}-${colour.hex.replace('#', '')}.svg`,
-  );
+export function downloadColour(brandName: string, colour: IdentityColour, options: DownloadOptions = {}): void {
+  // The hex keeps its case: this is the same swatch, under the same name, as
+  // the one in the palette zip.
+  const swatch = `${fileSlug(colour.role, 'colour')}-${colour.hex.replace('#', '')}.svg`;
+  resolveDeps(options).save(colourSvg(colour), `${fileSlug(brandName, 'brand')}-${swatch}`);
 }
 
 /**
- * A typeface, as whatever the brand actually owns.
+ * A typeface, as whatever can honestly be handed over.
  *
- * When the brand uploaded binaries those ARE the download — the exact files
- * they licensed, in the format they licensed them. When it only named a family
- * there is nothing to hand over, so the caller offers nothing rather than a zip
- * containing a text file with a font's name in it.
+ * The brand's own uploaded binaries when it has them — the exact files it
+ * licensed. Otherwise the family from Google Fonts, when it is one. A face that
+ * is neither resolves with nothing written and a skip that says so, and the
+ * caller tells the user rather than saving a zip with a font's name in it.
  */
-export async function downloadFont(brandName: string, font: IdentityFont): Promise<boolean> {
-  if (font.files.length === 0) return false;
-  await buildZip(`${slugify(brandName)}-${slugify(font.token.family)}.zip`, async (zip) => {
-    for (const file of font.files) {
-      const blob = await fetchAsBlob(file.dataUrl);
-      if (blob) zip.file(file.name, blob);
-    }
-  });
+export async function downloadFont(
+  brandName: string,
+  font: IdentityFont,
+  options: DownloadOptions = {},
+): Promise<BundleReport> {
+  const deps = resolveDeps(options);
+  const w = new BundleWriter();
+  await addFont(w, font, deps);
+  return saveZip(w, bundleFileName(brandName, font.token.family), deps);
+}
+
+/** A photograph or a Library asset, under its own name and its real extension. */
+export async function downloadImage(
+  brandName: string,
+  image: IdentityImage,
+  options: DownloadOptions = {},
+): Promise<boolean> {
+  const deps = resolveDeps(options);
+  const blob = await deps.fetchBlob(image.url);
+  if (!blob) return false;
+  deps.save(blob, `${fileSlug(brandName, 'brand')}-${imageFileName(image, blob)}`);
   return true;
 }
 
-export async function downloadAllLogos(model: IdentityModel): Promise<void> {
-  await buildZip(`${slugify(model.name)}-logos.zip`, async (zip) => {
-    for (const logo of model.logo.variants) {
-      const blob = await fetchAsBlob(logo.url);
-      if (!blob) continue;
-      const ext = extensionOf(logo.url, logo.format || 'png');
-      zip.file(`${slugify(logo.def.label)}.${ext}`, blob);
-    }
-  });
+export async function downloadAllLogos(model: IdentityModel, options: DownloadOptions = {}): Promise<BundleReport> {
+  const deps = resolveDeps(options);
+  const w = new BundleWriter();
+  await addLogos(w, model.logo.variants, deps);
+  return saveZip(w, bundleFileName(model.name, 'logos'), deps);
 }
 
-export async function downloadAllColours(model: IdentityModel): Promise<void> {
-  await buildZip(`${slugify(model.name)}-colours.zip`, async (zip) => {
-    for (const colour of model.colour.colours) {
-      zip.file(`${slugify(colour.role)}-${colour.hex.replace('#', '')}.svg`, colourSvg(colour));
-    }
-    // The palette as data, for anyone wiring it into code rather than opening
-    // it in a design tool.
-    zip.file(
-      'palette.json',
-      JSON.stringify(
-        model.colour.colours.map((c) => ({ role: c.role, hex: c.hex, rgb: c.rgb, cmyk: c.cmyk })),
-        null,
-        2,
-      ),
-    );
-  });
+export async function downloadAllColours(model: IdentityModel, options: DownloadOptions = {}): Promise<BundleReport> {
+  const deps = resolveDeps(options);
+  const w = new BundleWriter();
+  // Every colour as SVG, PNG and JPG, the palette as a sheet, and as data —
+  // for anyone wiring it into code rather than opening it in a design tool.
+  await addColours(w, model, deps);
+  return saveZip(w, bundleFileName(model.name, 'colours'), deps);
 }

@@ -42,12 +42,13 @@ export function BrandIdentityPage({
   brand,
   images,
   assetGroups,
+  fontFiles,
   mode = 'studio',
   actions,
 }: BrandIdentityPageProps) {
   const model = useMemo(
-    () => buildIdentityModel({ brand, images, assetGroups }),
-    [brand, images, assetGroups],
+    () => buildIdentityModel({ brand, images, assetGroups, fontFiles }),
+    [brand, images, assetGroups, fontFiles],
   );
   const sections = useMemo(() => presentSections(model), [model]);
 

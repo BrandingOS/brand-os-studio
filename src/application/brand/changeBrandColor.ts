@@ -24,14 +24,27 @@ import { withCoreWrites, type CoreWriteOptions } from './coreWrite';
 export type ColorRole = 'primary' | 'secondary' | 'accent';
 
 function withColor(brand: CanonicalBrand, role: ColorRole, token: ColorToken): CanonicalBrand {
-  // Merge onto the existing token so a hex-only change preserves the token's
-  // metadata (name/rgb/cmyk/pantone/usage); a full token still replaces.
+  // Merge onto the existing token so a hex-only change preserves what the
+  // user said ABOUT the colour (name, usage); a full token still replaces.
+  //
+  // rgb, cmyk and pantone are not about the colour — they ARE the colour,
+  // written another way. Carried across a change of hex they describe the old
+  // one: every onboarded brand's primary kept the placeholder's
+  // `rgb(138, 135, 126)` beside its real hex, and anything printing RGB
+  // printed a grey the brand never had.
   const existing = brand.identity.colors[role];
+  const sameHex =
+    !existing?.hex || !token.hex || existing.hex.toLowerCase() === token.hex.toLowerCase();
+  const carried = existing
+    ? sameHex
+      ? existing
+      : (({ rgb: _rgb, cmyk: _cmyk, pantone: _pantone, ...rest }) => rest)(existing)
+    : undefined;
   return {
     ...brand,
     identity: {
       ...brand.identity,
-      colors: { ...brand.identity.colors, [role]: { ...existing, ...token } },
+      colors: { ...brand.identity.colors, [role]: { ...carried, ...token } },
     },
   };
 }

@@ -81,6 +81,15 @@ export async function storeMaterial(
   brand: Brand,
   item: OnboardingAsset,
   onError?: (id: string, reason: string) => void,
+  /**
+   * The Library row this item already has, when it is being stored AGAIN.
+   *
+   * A logo is compressed differently from a photograph, so re-storing an item
+   * whose role changed produces different bytes — and a different content
+   * hash. Matching on the hash alone would mint a second row and leave the old
+   * one behind, still calling the logo a photo.
+   */
+  knownAssetId?: string,
 ): Promise<StoredMaterial | null> {
   try {
     const url = await durableUrl(item);
@@ -148,8 +157,11 @@ export async function storeMaterial(
     const staged = asset.id;
     const matches = (
       await assets.listLibrary(brand.id, { includeArchived: true, includeDeleted: true })
-    ).filter((a) => a.id === staged || a.legacyRefId === staged);
-    const existing = matches.find((a) => a.deletedAt == null) ?? matches[0];
+    ).filter((a) => a.id === knownAssetId || a.id === staged || a.legacyRefId === staged);
+    const existing =
+      matches.find((a) => a.id === knownAssetId && a.deletedAt == null) ??
+      matches.find((a) => a.deletedAt == null) ??
+      matches[0];
     const isTombstone = Boolean(existing?.deletedAt);
 
     // CRITICAL: use the id the LIBRARY returns, never the staged one. Supabase
@@ -219,8 +231,21 @@ export function roleForSlot(slot: string | undefined): LogoRole | undefined {
 export function logoSystemPatch(
   brand: Brand,
   placements: ReadonlyArray<{ role: LogoRole; assetId: string }>,
+  /** Roles to empty first — a logo that MOVED leaves the role it held. */
+  vacate: readonly LogoRole[] = [],
 ): Partial<Brand> {
   let patch: Partial<Brand> = {};
+  if (vacate.length) {
+    const system = JSON.parse(JSON.stringify(brand.logoSystem ?? {})) as NonNullable<Brand['logoSystem']>;
+    for (const role of vacate) {
+      if (role === 'mono.black') delete system.mono?.black;
+      else if (role === 'mono.white') delete system.mono?.white;
+      else if (role === 'horizontal') delete system.orientations?.horizontal;
+      else if (role === 'stacked') delete system.orientations?.stacked;
+      else delete (system as Record<string, unknown>)[role];
+    }
+    patch = { logoSystem: system };
+  }
   for (const { role, assetId } of placements) {
     const next = stageLogoRef({ ...brand, ...patch } as Brand, role, assetId);
     patch = { ...patch, ...next };

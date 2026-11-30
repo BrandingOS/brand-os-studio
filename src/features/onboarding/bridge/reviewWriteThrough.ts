@@ -54,7 +54,11 @@ import { changeBrandStrategy } from '@/application/brand/changeBrandStrategy';
 import { editValues } from '../understanding/acceptance';
 import { applyProposals, applyBusinessFacts, sentinelsRetiredBy } from '../understanding/applyProposals';
 import { groupFontFamilies } from '../understanding/fonts';
-import { logoSystemPatch, roleForSlot, storeMaterial } from '../understanding/material';
+import { durableUrl, logoSystemPatch, roleForSlot, storeMaterial } from '../understanding/material';
+import { groupFontAssets } from '@/shared/upload/fontFamily';
+import type { FontTokenFile } from '@/shared/types/brandAssets';
+
+const FONT_FORMATS = new Set(['ttf', 'otf', 'woff', 'woff2', 'eot']);
 
 const repo = () => container.get<BrandRepository>(SERVICE_KEYS.BRAND_REPOSITORY);
 const library = () => container.get<IAssetsService>(SERVICE_KEYS.ASSETS);
@@ -252,6 +256,53 @@ const sameList = (a: readonly string[], b: readonly string[]) =>
 export function createReviewWriter(deps: WriterDeps) {
   /** onboarding item id → the id the Library gave it. */
   const stored = new Map<string, string>();
+  /**
+   * Whether each stored item went in AS A LOGO.
+   *
+   * Material is stored at Continue, before the classifier has placed anything,
+   * so a logo first lands as a photograph. Remembering only "stored" meant it
+   * was never written again once the board gave it a slot — the Library kept
+   * calling it a photo, and Setup showed the brand's logo in Photography as
+   * well as in Logos. A change of logo-ness is a change to the row.
+   */
+  const storedAsLogo = new Map<string, boolean>();
+  /** onboarding item id → its bytes as a data url, read once. */
+  const fontBytes = new Map<string, string | null>();
+
+  /**
+   * The uploaded files of one family, in the shape the typography token keeps.
+   *
+   * Only files the user brought: a Google font is a name with no bytes, and
+   * the panel's suggested pairing is a name too. Light to heavy, as grouped.
+   */
+  async function fontFilesOf(
+    items: readonly OnboardingAsset[],
+    family: string,
+  ): Promise<{ files?: FontTokenFile[]; weights?: number[] }> {
+    const group = groupFontAssets(
+      items.filter((a) => a.kind === 'font' && a.fontSource !== 'google' && (a._file || a.previewUrl)),
+    ).find((g) => g.family === family);
+    if (!group) return {};
+    const files: FontTokenFile[] = [];
+    const weights: number[] = [];
+    for (const [i, asset] of group.assets.entries()) {
+      if (!fontBytes.has(asset.id)) fontBytes.set(asset.id, await durableUrl(asset));
+      const dataUrl = fontBytes.get(asset.id);
+      if (!dataUrl) continue;
+      const parsed = group.weights[i];
+      const ext = asset.name.split('.').pop()?.toLowerCase();
+      files.push({
+        name: asset.name,
+        weight: parsed?.weight || 'Regular',
+        format: (FONT_FORMATS.has(ext ?? '') ? ext : 'ttf') as FontTokenFile['format'],
+        dataUrl,
+        size: asset._file?.size ?? 0,
+      });
+      if (parsed?.rank && !weights.includes(parsed.rank)) weights.push(parsed.rank);
+    }
+    return files.length ? { files, weights: weights.sort((a, b) => a - b) } : {};
+  }
+
   /** Serialises reconciles: two overlapping ones would lose each other's work. */
   let chain: Promise<NotSaved> = Promise.resolve([]);
 
@@ -270,17 +321,27 @@ export function createReviewWriter(deps: WriterDeps) {
     const brand = deps.brand();
     if (brand) {
       for (const item of materialOf(state.items)) {
-        if (stored.has(item.id)) continue;
+        const asLogo = Boolean(item.logoSlot);
+        if (stored.has(item.id) && storedAsLogo.get(item.id) === asLogo) continue;
         if (item.uploadStatus === 'uploading') continue;
-        const result = await storeMaterial(library(), brand, item, deps.onItemError);
-        if (result) stored.set(item.id, result.assetId);
-        else notSaved.push(item.name);
+        const result = await storeMaterial(
+          library(),
+          brand,
+          item,
+          deps.onItemError,
+          stored.get(item.id),
+        );
+        if (result) {
+          stored.set(item.id, result.assetId);
+          storedAsLogo.set(item.id, asLogo);
+        } else notSaved.push(item.name);
       }
     }
 
     // ── Logos → logoSystem ────────────────────────────────────────────
     const placements: Array<{ role: LogoRole; assetId: string }> = [];
     const usedRoles = new Set<LogoRole>();
+    const claimed = new Map<LogoRole, string>();
     for (const item of state.items) {
       if (item.kind !== 'image' || !item.logoSlot) continue;
       const role = roleForSlot(item.logoSlot);
@@ -290,13 +351,28 @@ export function createReviewWriter(deps: WriterDeps) {
       const assetId = stored.get(item.id);
       if (!assetId) continue;
       usedRoles.add(role);
+      claimed.set(role, assetId);
       const current = readLogoRef(canonical, role);
       if (current === assetId) continue;
       placements.push({ role, assetId });
     }
-    if (placements.length && brand) {
+    /*
+     * A role this review's own artwork used to hold, and no longer does.
+     *
+     * Moving a logo from Primary to Wordmark is ONE decision, but writing only
+     * the new role left the file in both — and the read path de-duplicates an
+     * asset that holds two roles by keeping the first, so the move was undone
+     * on the very next read. Only roles pointing at material from THIS review
+     * are vacated: anything else in the logo system is not ours to clear.
+     */
+    const ours = new Set(stored.values());
+    const vacated = LOGO_ROLES.filter((role) => {
+      const current = readLogoRef(canonical, role);
+      return Boolean(current && ours.has(current) && claimed.get(role) !== current);
+    });
+    if ((placements.length || vacated.length) && brand) {
       try {
-        await deps.updateBrand(deps.brandId, logoSystemPatch(brand, placements));
+        await deps.updateBrand(deps.brandId, logoSystemPatch(brand, placements, vacated));
       } catch {
         notSaved.push('your logo placements');
       }
@@ -324,9 +400,23 @@ export function createReviewWriter(deps: WriterDeps) {
       canonical.identity?.typography?.secondary?.family,
     ].filter((v): v is string => Boolean(v));
 
-    if (chosen.length && !sameList(chosen.slice(0, 2), held)) {
-      edits.push({ path: 'typography.primary', value: { family: chosen[0] } });
-      if (chosen[1]) edits.push({ path: 'typography.secondary', value: { family: chosen[1] } });
+    // The files behind each chosen family travel WITH it (see `fontFilesOf`).
+    // A new weight dropped onto a family already held is a change too, so the
+    // comparison covers the file names as well as the families.
+    const chosenTypes = await Promise.all(
+      chosen.slice(0, 2).map(async (family) => ({ family, ...(await fontFilesOf(state.items, family)) })),
+    );
+    const heldFiles = [
+      canonical.identity?.typography?.primary?.files,
+      canonical.identity?.typography?.secondary?.files,
+    ].map((f) => (f ?? []).map((x) => x.name).join('|'));
+    const chosenFiles = chosenTypes.map((t) => (t.files ?? []).map((x) => x.name).join('|'));
+    if (
+      chosen.length &&
+      (!sameList(chosen.slice(0, 2), held) || !sameList(chosenFiles, heldFiles.slice(0, chosenFiles.length)))
+    ) {
+      edits.push({ path: 'typography.primary', value: chosenTypes[0] });
+      if (chosenTypes[1]) edits.push({ path: 'typography.secondary', value: chosenTypes[1] });
     }
 
     if (edits.length) {
@@ -444,6 +534,17 @@ export function createReviewWriter(deps: WriterDeps) {
 }
 
 export type ReviewWriter = ReturnType<typeof createReviewWriter>;
+
+const LOGO_ROLES: LogoRole[] = [
+  'primary',
+  'secondary',
+  'wordmark',
+  'iconmark',
+  'mono.black',
+  'mono.white',
+  'horizontal',
+  'stacked',
+];
 
 function readLogoRef(c: CanonicalBrand, role: LogoRole): string | undefined {
   const logos = c.identity?.logos;

@@ -1,0 +1,71 @@
+/*
+ * Setup's Export brand button — the outline IS the progress bar.
+ *
+ * The pill keeps every look it has from `.pill-btn--ghost`; this file only
+ * adds the line that runs around its border while the zip is built, and keeps
+ * the label from jittering as the number changes.
+ */
+.export-brand-btn {
+  position: relative;
+}
+
+/* While running the button is disabled, but it is still the live control —
+   it must not fade to the disabled look while it is visibly working. */
+.export-brand-btn.is-running:disabled {
+  opacity: 1;
+  cursor: progress;
+}
+
+.export-brand-outline {
+  position: absolute;
+  /* The svg is drawn in the button's border-box pixels; the border sits
+     1px outside the padding box this is positioned against. */
+  top: -1px;
+  left: -1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.export-brand-outline rect {
+  fill: none;
+  stroke: var(--ds-text);
+  stroke-width: 1.5;
+}
+
+/* One width for every state. The two labels the button can show — at rest
+   and at its widest, "Exporting… 100%" — are laid into the same grid cell as
+   invisible sizers, so the cell is as wide as the wider of them from the first
+   frame. Nothing the number does can move the pill: not 9 → 10, not 99 → 100,
+   not the return to rest. The sizers are pseudo-elements with empty alt text,
+   so they are never read out and never part of the label's text. */
+.export-brand-label {
+  display: inline-grid;
+  justify-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.export-brand-label::before,
+.export-brand-label::after,
+.export-brand-text {
+  grid-area: 1 / 1;
+}
+
+.export-brand-label::before {
+  content: 'Export brand' / '';
+  visibility: hidden;
+}
+
+.export-brand-label::after {
+  content: 'Exporting… 100%' / '';
+  visibility: hidden;
+}
+
+/* While running the text starts where the widest label starts, so
+   "Exporting…" stays still and only the digits change. */
+.export-brand-text.is-running {
+  justify-self: start;
+}
+
+.export-brand-percent {
+  font-variant-numeric: tabular-nums;
+}

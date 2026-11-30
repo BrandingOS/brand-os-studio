@@ -348,6 +348,14 @@
   opacity: 0.4;
   cursor: default;
 }
+/* Working, not unavailable: its label is a progress report and has to stay
+   readable, so it does not take the dimming a disabled pill gets. */
+[data-identity] .bi-download[aria-busy='true'] {
+  opacity: 0.72;
+  cursor: progress;
+  filter: none;
+  transform: none;
+}
 [data-identity] .bi-download--ghost {
   background: transparent;
   color: var(--bi-fg);
