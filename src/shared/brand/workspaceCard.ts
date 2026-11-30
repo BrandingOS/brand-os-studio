@@ -19,6 +19,7 @@ import { surfacePalette } from '@/shared/brand/brandPalette';
 import {
   FACE_PRIORITY,
   knownInkOfRole,
+  pickFgOnBackground,
   variantsInPriorityOrder,
 } from '@/shared/brand/logoOnBackground';
 import {
@@ -114,11 +115,54 @@ export function mergeWorkspaceCard(
   if (!next.coverAssetId) delete next.coverAssetId;
   if (!next.coverUrl) delete next.coverUrl;
   if (!next.logoRole) delete next.logoRole;
+  if (!next.coverBackground) delete next.coverBackground;
   if (!next.folder?.trim()) delete next.folder;
   // `null`, not `undefined`: a patch key set to undefined is skipped by every
   // layer between here and the database, so clearing the last field would
   // silently keep the old value. Null is the instruction to clear it.
   return Object.keys(next).length > 0 ? next : null;
+}
+
+/** A ground the cover picker can offer, with something to call it. */
+export interface CardGroundOption {
+  hex: string;
+  name: string;
+}
+
+/**
+ * The grounds a card may be set to — the brand's own colours, and the two the
+ * automatic rule already reaches for.
+ *
+ * Those last two matter more than they look. When a logo cannot be seen on the
+ * brand's colour, the fix is almost always a near-black or near-white ground,
+ * and `surfacePalette(…, 'inverted')` returns them carrying the brand's hue —
+ * so the card stays the brand's rather than going neutral. Offering the same
+ * two the measurement uses means the manual list can express every answer the
+ * automatic one could have reached, plus the ones it could not.
+ */
+export function brandCardGrounds(brand: Brand | null | undefined): CardGroundOption[] {
+  const out: CardGroundOption[] = [];
+  const seen = new Set<string>();
+  const add = (hex: string | undefined, name: string) => {
+    const value = hex?.trim();
+    if (!value) return;
+    const key = value.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ hex: value, name });
+  };
+
+  const colors = brand?.colorSystem;
+  add(colors?.primary?.hex ?? brand?.primaryColor, colors?.primary?.name || 'Primary');
+  add(colors?.secondary?.hex ?? brand?.secondaryColor, colors?.secondary?.name || 'Secondary');
+  add(colors?.accent?.hex ?? brand?.accentColor, colors?.accent?.name || 'Accent');
+  colors?.neutrals?.forEach((token, i) => add(token?.hex, token?.name || `Neutral ${i + 1}`));
+  brand?.neutrals?.forEach((hex, i) => add(hex, `Neutral ${i + 1}`));
+
+  add(surfacePalette(brand as Brand, 'inverted', 'light').bg, 'Dark');
+  add(surfacePalette(brand as Brand, 'inverted', 'dark').bg, 'Light');
+
+  return out;
 }
 
 /** What a dashboard card draws behind its name — decided once, for both surfaces. */
@@ -170,6 +214,22 @@ export function brandCardFace(
   const letter = (brand?.name ?? 'B').trim().slice(0, 1).toUpperCase() || 'B';
 
   const all = variantsInPriorityOrder(brand, FACE_PRIORITY);
+
+  // A ground the user chose by hand ends the search rather than joining it.
+  // Everything below this line exists to GUESS a readable pairing; once the
+  // person looking at the card has said which one they want, guessing again —
+  // and moving the ground out from under their choice — is the bug, not the
+  // safeguard. It is why they were given the control.
+  const chosenGround = brand?.workspaceCard?.coverBackground;
+  if (chosenGround) {
+    const ink = pickFgOnBackground(chosenGround, ['#111111', '#ffffff']);
+    const forcedRole = brand?.workspaceCard?.logoRole;
+    const picked = forcedRole ? all.find((v) => v.role === forcedRole) : all[0];
+    return picked
+      ? { background: chosenGround, color: ink, logoUrl: picked.resolved.url }
+      : { background: chosenGround, color: ink, letter };
+  }
+
   if (all.length === 0) {
     return { background: brandGround.bg, color: brandGround.text, letter };
   }
@@ -240,6 +300,92 @@ export function brandCardFace(
   if (best && best.coverage > 0) return best.face;
   // Nothing of any variant can be seen anywhere. Only now is a letter right.
   return { background: brandGround.bg, color: brandGround.text, letter };
+}
+
+/** A cover the card could wear: which logo, on which colour. */
+export interface CardPairing {
+  logoRole: string;
+  coverBackground: string;
+  /** The artwork that role resolves to, for recognising the current face. */
+  logoUrl: string;
+}
+
+/**
+ * Every pairing of this brand's logos with this brand's colours that can
+ * actually be SEEN, best first.
+ *
+ * The card decides one of these for itself, and the picker lets a person decide
+ * another. This is the third way: step through the good answers without having
+ * to know which they are. It is the same measurement the card's own rule uses,
+ * simply not stopped at the first success — so the head of this list IS what
+ * the card would have chosen, and everything after it is a real alternative
+ * rather than a random draw.
+ *
+ * Ground-major, because that is the order the automatic rule prefers: the
+ * brand's own colours before the palette's tinted extremes, and within a
+ * colour, the Primary logo before the rest.
+ *
+ * A brand whose artwork reads nowhere still gets a list — the pairings that
+ * lose least, the same tie-break the card falls back to — because a control
+ * that does nothing on exactly the brands that need it most is worse than none.
+ */
+export function brandCardPairings(
+  brand: Brand | null | undefined,
+  inks?: Record<string, LogoInk | undefined>,
+): CardPairing[] {
+  const variants = variantsInPriorityOrder(brand, FACE_PRIORITY);
+  const grounds = brandCardGrounds(brand);
+  if (variants.length === 0 || grounds.length === 0) return [];
+
+  const inkOf = (v: (typeof variants)[number]): LogoInk | undefined => {
+    const known = knownInkOfRole(v.role);
+    if (known) return solidInk(known);
+    return inks?.[v.resolved.url] ?? (brand?.primaryColor ? solidInk(brand.primaryColor) : undefined);
+  };
+
+  const reads: CardPairing[] = [];
+  const nearly: Array<CardPairing & { coverage: number }> = [];
+  for (const ground of grounds) {
+    for (const variant of variants) {
+      const pairing = {
+        logoRole: variant.role,
+        coverBackground: ground.hex,
+        logoUrl: variant.resolved.url,
+      };
+      const ink = inkOf(variant);
+      if (inkReadsOn(ink, ground.hex, FACE_FLOOR)) reads.push(pairing);
+      else nearly.push({ ...pairing, coverage: inkCoverage(ink, ground.hex, FACE_FLOOR) });
+    }
+  }
+  const ranked = nearly.sort((a, b) => b.coverage - a.coverage);
+  const strip = (p: (typeof ranked)[number]): CardPairing => ({
+    logoRole: p.logoRole,
+    coverBackground: p.coverBackground,
+    logoUrl: p.logoUrl,
+  });
+
+  // Then the ones that MOSTLY read. Requiring every cluster to clear the floor
+  // is the right test for the card's own choice, but as the whole list it is
+  // far too strict: a two-tone lockup — a coloured mark beside a dark wordmark —
+  // often has exactly one flat ground where both halves survive, and the
+  // control would then have nothing to step to on precisely the brands whose
+  // cover is worth stepping through. Losing up to a quarter of the ink is still
+  // a legible logo; below that it is a different, worse cover.
+  const mostly = ranked.filter((p) => p.coverage >= 0.75).map(strip);
+  const offered = [...reads, ...mostly];
+  if (offered.length > 1) return offered;
+
+  // Nothing reads and nothing nearly reads. Take what loses least, so a brand
+  // whose artwork fits nowhere still gets a control that does something.
+  return offered.length === 1 ? offered : ranked.slice(0, 4).map(strip);
+}
+
+/** `brandCardPairings`, with the artwork's ink actually measured. */
+export function useBrandCardPairings(brand: Brand | null | undefined): CardPairing[] {
+  const variants = variantsInPriorityOrder(brand, FACE_PRIORITY);
+  const unknown = variants.filter((v) => !knownInkOfRole(v.role)).map((v) => v.resolved.url);
+  const inks = useLogoInks(unknown);
+  return brandCardPairings(brand, inks);
 }
 
 /**

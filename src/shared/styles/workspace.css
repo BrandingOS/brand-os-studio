@@ -135,6 +135,38 @@
  * Primary tabs: Setup · Brand Kit · Guideline · Design · Tools
  * ============================================================ */
 
+/* Skip to content — off screen until it is focused, then a real control at
+   the top-left with the DS's 3px charcoal ring. Never a hidden link with
+   `display: none`: that removes it from the tab order, which is the one
+   thing it exists to be in. */
+[data-workspace] .skip-to-content {
+  position: fixed;
+  top: 12px;
+  left: 14px;
+  z-index: 300;
+  transform: translateY(-260%);
+  opacity: 0;
+  pointer-events: none;
+  padding: 8px 14px;
+  border-radius: var(--ds-radius-pill, 999px);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-accent);
+  color: var(--ds-accent-fg);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  cursor: pointer;
+  transition: transform 180ms var(--ds-ease), opacity 180ms var(--ds-ease);
+}
+[data-workspace] .skip-to-content:focus {
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ds-focus-ring);
+}
+
 [data-workspace] .top-nav-wrap {
   position: sticky;
   top: 0;
@@ -794,6 +826,56 @@
   outline: none;
   box-shadow: 0 0 0 3px var(--ds-focus-ring);
 }
+/* The About editor's Content label sits beside its own AI menu, so the label
+   moves out of DsTextArea and onto this row. Same 13px/600 as ds-label. */
+.about-ai-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 7px;
+}
+.about-ai-label {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ds-text);
+}
+
+/* Build-with-AI: the one TEXT control in a row of icon buttons.
+ *
+ * It reads as a label rather than a glyph because "Build with AI" is not a
+ * thing anyone recognises from an icon, and because the + beside it is the
+ * manual way in — the two have to be told apart at a glance. Same height as
+ * .section-add so the row stays on one baseline. */
+[data-workspace] .section-ai {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  margin: 0;
+  background: var(--surface-sunken);
+  border: none;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ds-text-secondary);
+  cursor: pointer;
+  transition: background 180ms var(--ds-ease), color 180ms var(--ds-ease);
+}
+[data-workspace] .section-ai:hover {
+  background: var(--accent-muted);
+  color: var(--ds-accent);
+}
+[data-workspace] .section-ai:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ds-focus-ring);
+}
+[data-workspace] .section-ai svg { display: block; width: 13px; height: 13px; }
+
 /* Download variant — same pill, muted icon tint, never widens on hover so
    the + button next to it remains the dominant affordance. */
 [data-workspace] .section-add.section-download {
@@ -3170,16 +3252,19 @@
   animation: cosmos-ws-fade-up 420ms var(--ds-ease) both;
 }
 
+/*
+ * A laptop is not a phone. The board used to drop to ONE column at 1080,
+ * which put the sidebar above the content: on the Brand Kit, whose sidebar
+ * is 39 rows, a 1024×768 laptop opened on 2145px of navigation and not one
+ * card (QA Q7). Everything that is only about tightening the chrome stays
+ * here; the column collapse itself moved to 900, where two columns genuinely
+ * stop fitting, and the panel is capped there so the board is never pushed
+ * off screen by a list.
+ */
 @media (max-width: 1080px) {
   [data-workspace] .shell {
-    grid-template-columns: 1fr;
     padding: 0 16px 16px;
     gap: 16px;
-  }
-  [data-workspace] .panel {
-    position: relative;
-    top: 0;
-    max-height: none;
   }
   [data-workspace] .board-wrap { padding: 16px 28px 100px; }
   [data-workspace] .section { padding: 36px 0; }
@@ -3192,12 +3277,106 @@
     gap: 10px;
   }
   [data-workspace] .top-nav-left .top-nav-brand span { display: none; }
+  /*
+   * The tab strip may not be clipped. `.segmented-nav` is `overflow: hidden`
+   * so the pill can round its own corners; below 1080 the five tabs stop
+   * fitting the middle column and the last four simply vanished — at 390px
+   * only "Setup" was on screen, `.segmented-nav-item` measured to x=452, and
+   * the document does not scroll horizontally, so Brand Kit / Guideline /
+   * Design / Tools could not be reached at all (QA Q8). Letting the strip
+   * itself scroll keeps the clipping (the pill still needs it) and gives the
+   * overflow somewhere to go. The active tab is scrolled into view by
+   * WorkspaceShell, so the tab you are ON is always the one you can see.
+   */
+  [data-workspace] .segmented-nav {
+    /* A grid item stretches by default, so the strip filled the whole middle
+       column and printed five tabs flush left in a wide empty box. It hugs
+       its tabs and sits centred; `max-width` still hands the overflow to
+       the scroller below when they stop fitting. */
+    justify-self: center;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  [data-workspace] .segmented-nav::-webkit-scrollbar { display: none; }
+  [data-workspace] .segmented-nav-item { flex: 0 0 auto; }
+}
+
+/*
+ * One column, and a sidebar that behaves like one. `.panel` keeps its own
+ * scroller (`.panel-list` is already `overflow-y: auto`), so capping the
+ * panel turns a 39-row list into a compact rail with the board directly
+ * under it instead of a screenful of navigation.
+ */
+@media (max-width: 900px) {
+  [data-workspace] .shell {
+    grid-template-columns: 1fr;
+  }
+  [data-workspace] .panel {
+    position: relative;
+    top: 0;
+    max-height: min(42vh, 320px);
+  }
 }
 
 @media (max-width: 720px) {
   [data-workspace] .board-wrap { padding: 12px 18px 80px; }
   [data-workspace] .type-name { font-size: 34px; }
   [data-workspace] .segmented-nav-item { padding: 6px 10px; font-size: 12px; }
+  /*
+   * The tabs get a row of their own. Sharing one row with the brand
+   * switcher and the page's primary action left the middle column about
+   * 130px wide on a phone — the strip scrolls, but a 130px window onto a
+   * five-tab strip is still a navigation you have to go looking for. Its
+   * own row is the full width, which fits all five.
+   */
+  [data-workspace] .top-nav-wrap {
+    /* The switcher keeps its width and the actions take what is left —
+       the other way round squeezed a page with two right-hand actions
+       (Setup) down to an 11px sliver of brand switcher. */
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      'left right'
+      'nav nav';
+    row-gap: 8px;
+    padding: 12px 16px 10px;
+  }
+  [data-workspace] .top-nav-left {
+    grid-area: left;
+    min-width: 0;
+    overflow: hidden;
+  }
+  /* The mark alone says which brand you are in and still opens the switcher
+     — the same trade the shell already makes at 1080px for
+     `.top-nav-brand span`. Scoped through `.top-nav-left` deliberately:
+     `.brand-switcher-name`'s own rule is declared further down this file, so
+     an equally specific override up here would lose on source order. */
+  [data-workspace] .top-nav-left .brand-switcher-name { display: none; }
+  /* A page with two right-hand actions (Setup: Rebrand with AI · Brand
+     Identity) cannot share a phone's row with the brand switcher — before
+     this the two clusters simply overlapped. Wrapping is the honest answer:
+     the cluster takes a second line rather than printing on top of the
+     switcher. */
+  [data-workspace] .top-nav-right {
+    grid-area: right;
+    flex-wrap: wrap;
+    row-gap: 6px;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+  [data-workspace] .segmented-nav {
+    grid-area: nav;
+    justify-self: stretch;
+  }
+  /* Its own full-width row: centre the tabs inside it. Auto margins, not
+     `justify-content: center` — those collapse to 0 once the tabs overflow,
+     where centring would push the first tab out of scroll reach. */
+  [data-workspace] .segmented-nav-item:first-of-type { margin-left: auto; }
+  [data-workspace] .segmented-nav-item:last-of-type { margin-right: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3275,10 +3454,90 @@
   border-color: rgba(255, 255, 255, 0.18);
 }
 [data-workspace] .logo-tile.is-empty .logo-tile-name { display: none; }
-/* Setup's chip opens the logo menu (same as right-clicking the tile). */
-[data-workspace] .logo-tile-name.is-menu {
+/* The chip as a CONTROL: it opens the role picker, so it must take the click
+ * the tile would otherwise turn into a zoom. */
+[data-workspace] .logo-tile-name.is-picker {
   pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: inherit;
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
   cursor: pointer;
+  z-index: 2;
+  transition: background 150ms var(--ds-ease), border-color 150ms var(--ds-ease), color 150ms var(--ds-ease);
+}
+[data-workspace] .logo-tile-name.is-picker svg { width: 9px; height: 9px; opacity: 0.7; transition: transform 150ms var(--ds-ease); }
+[data-workspace] .logo-tile-name.is-picker:hover,
+[data-workspace] .logo-tile-name.is-picker.is-open { border-color: var(--ds-border-strong); color: var(--ds-text); background: #fff; }
+[data-workspace] .logo-tile.is-dark .logo-tile-name.is-picker:hover,
+[data-workspace] .logo-tile.is-dark .logo-tile-name.is-picker.is-open { background: rgba(20, 20, 22, 0.95); color: #fff; border-color: rgba(255, 255, 255, 0.4); }
+[data-workspace] .logo-tile-name.is-picker.is-open svg { transform: rotate(180deg); }
+[data-workspace] .logo-tile-name.is-picker:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ds-focus-ring); }
+
+/* The picker itself is portaled under <body>; concrete colours where a token
+ * might not resolve there. */
+.logo-role-pop {
+  width: 264px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--ds-surface, #fff);
+  border: 1px solid var(--ds-border, #e6e4dd);
+  box-shadow: 0 16px 40px rgba(16, 16, 20, 0.14);
+}
+.logo-role-pop .logo-role-pop-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ds-text-muted, #8a877e);
+  padding: 0 2px 6px;
+}
+/* Same shape as the onboarding review's role picker: a grid of glyph cards,
+ * the variant drawn above its name, read at a glance. */
+[data-workspace].logo-role-pop .logo-variant-picker-grid.is-compact {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 0;
+}
+[data-workspace].logo-role-pop .logo-variant-option {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 8px 6px;
+  background: var(--ds-surface-subtle, #faf9f5);
+  border-color: transparent;
+}
+[data-workspace].logo-role-pop .logo-variant-option:hover { border-color: var(--ds-border, #e6e4dd); background: var(--ds-surface-hover, #efeee8); }
+[data-workspace].logo-role-pop .logo-variant-swatch { width: 100%; height: 36px; }
+[data-workspace].logo-role-pop .logo-variant-label { font-size: 8px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ds-text-secondary, #55534b); }
+[data-workspace].logo-role-pop .logo-variant-hint { display: none; }
+/* Rename, above the roles: the chip is what you click to change what this is
+ * called, so the name lives beside the kind. */
+.logo-role-pop .logo-role-rename { display: flex; align-items: center; gap: 6px; padding: 0 0 8px; }
+.logo-role-pop .logo-role-rename-input {
+  flex: 1; min-width: 0; height: 28px; padding: 0 9px;
+  font: inherit; font-size: 12.5px; color: var(--ds-text, #16161a);
+  background: var(--ds-surface, #fff); border: 1px solid var(--ds-border-strong, #d8d5cc); border-radius: 8px;
+}
+.logo-role-pop .logo-role-rename-input:focus { outline: none; border-color: var(--ds-accent, #111113); box-shadow: 0 0 0 3px var(--ds-focus-ring, rgba(17,17,19,0.16)); }
+.logo-role-pop .logo-role-rename-btn {
+  height: 28px; padding: 0 10px; border-radius: 999px;
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  background: var(--ds-surface-subtle, #faf9f5); border: 1px solid var(--ds-border, #e6e4dd); color: var(--ds-text-secondary, #55534b);
+}
+.logo-role-pop .logo-role-rename-btn.is-primary { background: var(--ds-accent, #111113); border-color: var(--ds-accent, #111113); color: var(--ds-accent-fg, #f5f4ef); }
+.logo-role-pop .logo-role-rename-btn.is-link {
+  display: inline-flex; align-items: center; gap: 6px; width: 100%; height: auto; padding: 6px 8px;
+  background: none; border: 1px dashed var(--ds-border, #e6e4dd); border-radius: 8px; color: var(--ds-text-secondary, #55534b); font-weight: 500;
+}
+.logo-role-pop .logo-role-rename-btn.is-link:hover { border-style: solid; color: var(--ds-text, #16161a); }
+.logo-role-pop .logo-role-rename-btn svg { width: 12px; height: 12px; }
+
+[data-workspace].logo-role-pop .logo-variant-option.is-current {
+  border-color: var(--ds-text, #16161a);
+  cursor: default;
 }
 
 [data-workspace] .logo-tile-actions {
@@ -3703,6 +3962,53 @@
   border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
+/* A row is a row, not a button — an item carrying a second action is two
+   buttons sharing one hover, because a button inside a button is not a button.
+   Rows without an action wrap a single child and lay out identically. */
+.ctx-menu-row {
+  display: flex;
+  align-items: center;
+  border-radius: 14px;
+}
+.ctx-menu-row.has-action .ctx-menu-item {
+  /* The label stops before the action rather than running under it. */
+  padding-right: 4px;
+}
+.ctx-menu-action {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  margin-right: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.55;
+  transition:
+    background 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* It belongs to the row, so the row lighting up is what announces it. */
+.ctx-menu-row:hover .ctx-menu-action {
+  opacity: 1;
+}
+.ctx-menu[data-theme="light"] .ctx-menu-action:hover,
+.ctx-menu[data-theme="light"] .ctx-menu-action:focus-visible {
+  outline: none;
+  opacity: 1;
+  background: rgba(13, 13, 13, 0.09);
+}
+.ctx-menu[data-theme="dark"] .ctx-menu-action:hover,
+.ctx-menu[data-theme="dark"] .ctx-menu-action:focus-visible {
+  outline: none;
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+
 .ctx-menu-item {
   display: flex;
   align-items: center;
@@ -3759,6 +4065,27 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* An item that explains itself. The reason belongs beside the action it
+   describes — a greyed row with no explanation is a dead end. */
+.ctx-menu-item.has-hint {
+  align-items: flex-start;
+}
+.ctx-menu-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ctx-menu-hint {
+  max-width: 210px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0;
+  white-space: normal;
+  opacity: 0.75;
 }
 .ctx-menu-icon {
   display: inline-flex;
@@ -4176,7 +4503,27 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  /* The menu opens just under the top bar, so what is left of the viewport is
+     what it may occupy. Without a ceiling a workspace of forty brands drew a
+     list taller than the screen with no way to reach its end. */
+  max-height: calc(100vh - 96px);
   animation: brand-switcher-in 180ms var(--ds-ease);
+}
+/* The brands, and only the brands. `min-height: 0` is what actually lets it
+   scroll: a flex child refuses to shrink below its content without it, so the
+   menu would grow past its own max-height instead. */
+[data-workspace] .brand-switcher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  /* Reaching the end of the list must not start scrolling the page behind it. */
+  overscroll-behavior: contain;
+  /* The scrollbar sits in the padding rather than on top of a row's rounded
+     highlight. */
+  margin-right: -4px;
+  padding-right: 4px;
 }
 @keyframes brand-switcher-in {
   from {

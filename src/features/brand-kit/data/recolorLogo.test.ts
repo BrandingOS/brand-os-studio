@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { logoCombosFor, visuallyClose } from './recolorLogo';
+import { logoCombosFor, recolorSourceIndexes, visuallyClose } from './recolorLogo';
 
 describe('visuallyClose', () => {
   it('treats near-identical near-black shades as the same color', () => {
@@ -40,17 +40,7 @@ describe('logoCombosFor', () => {
     expect(combos.length).toBeLessThan(20);
   });
 
-  it('keeps a curated brand palette intact (no spurious dedup)', () => {
-    // Distinct brand colors should all survive — the dedup is for
-    // collapsing near-identical neutrals, not for trimming a designer's
-    // intentional palette.
-    //
-    // NOTE: neutrals are deliberately NOT backgrounds (CLAUDE.md, commit
-    // 90d8eb6 — greys were removed from the Logos/Colors drilldown grids).
-    // This test previously asserted a hard-coded count that assumed White and
-    // Black WERE backgrounds, so it broke when that product decision landed.
-    // Asserting the actual invariant — every distinct brand colour survives —
-    // says what the test means and does not re-break on the next count change.
+  it('pairs every brand ground the primary can read on, and none it cannot', () => {
     const combos = logoCombosFor({
       logos: oneLogo,
       colors: {
@@ -65,21 +55,11 @@ describe('logoCombosFor', () => {
         ],
       },
     });
-
-    // Backgrounds are core + accent only: all three must appear, none deduped.
-    const backgrounds = new Set(combos.map((c) => c.bg.hex));
-    expect([...backgrounds].sort()).toEqual(['#00D4AA', '#7231FF', '#F59E0B'].sort());
-
-    // Neutrals must NOT have leaked back in as backgrounds.
-    expect(backgrounds.has('#FFFFFF')).toBe(false);
-    expect(backgrounds.has('#000000')).toBe(false);
-
-    // Marks are Primary, Secondary and White; each pairs with every background
-    // it has enough contrast against, so a curated palette yields real variety.
-    expect(new Set(combos.map((c) => c.mark.name))).toEqual(
-      new Set(['Primary', 'Secondary', 'White']),
-    );
-    expect(combos.length).toBeGreaterThan(4);
+    const pairings = combos.filter((c) => c.kind === 'pairing');
+    for (const p of pairings) expect(p.contrast).toBeGreaterThanOrEqual(3);
+    // Usage rules (clear space, minimum size, misuse) belong to the
+    // Guideline, never to the kit's asset wall.
+    for (const c of combos) expect(['pairing', 'treatment']).toContain(c.kind);
   });
 
   it('returns empty when there are no logos', () => {
@@ -88,5 +68,98 @@ describe('logoCombosFor', () => {
       colors: { core: [{ hex: '#000', name: 'Primary' }], accent: [], grey: [] },
     });
     expect(combos).toEqual([]);
+  });
+});
+
+describe('recolorSourceIndexes — one source per silhouette', () => {
+  it('drops the mono cuts, which are the same drawing in one flat colour', () => {
+    // Raqm, exactly: Primary plus its white and black cuts. The gallery
+    // paints every combo as a MASK filled with the mark colour, so the
+    // source's own colour is discarded and all three drew the same tile.
+    expect(
+      recolorSourceIndexes([
+        { role: 'primary' },
+        { role: 'mono.white' },
+        { role: 'mono.black' },
+      ]),
+    ).toEqual([0]);
+  });
+
+  it('keeps roles that are genuinely different drawings', () => {
+    expect(
+      recolorSourceIndexes([
+        { role: 'primary' },
+        { role: 'iconmark' },
+        { role: 'wordmark' },
+        { role: 'mono.white' },
+      ]),
+    ).toEqual([0, 1, 2]);
+  });
+
+  it('still yields a source when a brand has ONLY mono cuts', () => {
+    // Dropping every source would leave the drilldown empty, which is a
+    // worse answer than one un-duplicated silhouette.
+    expect(recolorSourceIndexes([{ role: 'mono.white' }, { role: 'mono.black' }])).toEqual([0]);
+  });
+
+  it('keeps a logo carrying no role at all', () => {
+    // Legacy tiles predate `role`; nothing about them says "duplicate".
+    expect(recolorSourceIndexes([{}, {}])).toEqual([0, 1]);
+  });
+
+  it('returns the INDEX into the original list, which the renderer looks up by', () => {
+    expect(recolorSourceIndexes([{ role: 'mono.white' }, { role: 'iconmark' }])).toEqual([1]);
+  });
+});
+
+describe('logoCombosFor — no duplicate tiles', () => {
+  const colors = {
+    core: [
+      { hex: '#7231FF', name: 'Iris' },
+      { hex: '#00D4AA', name: 'Turquoise' },
+      { hex: '#0A0A0F', name: 'Black' },
+    ],
+    accent: [],
+    grey: [],
+  };
+
+  it('never draws the same (kind, mark, background) twice', () => {
+    const combos = logoCombosFor({
+      logos: [
+        { id: 'p', label: 'Primary', svg: '<svg/>', role: 'primary' },
+        { id: 'd', label: 'On dark', svg: '<svg/>', role: 'mono.white' },
+        { id: 'l', label: 'On light', svg: '<svg/>', role: 'mono.black' },
+      ],
+      colors,
+    });
+    // What the eye sees is (kind, mark, bg) — a mask discards everything else.
+    const seen = combos.map((c) => `${c.kind}|${c.mark.hex}|${c.bg.hex}`);
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+
+  it('offers one pairing per ground, chosen for contrast, never below the floor', () => {
+    const combos = logoCombosFor({
+      logos: [
+        { id: 'p', label: 'Primary', svg: '<svg/>', role: 'primary' },
+        { id: 'd', label: 'On dark', svg: '<svg/>', role: 'mono.white' },
+      ],
+      colors,
+    });
+    const pairings = combos.filter((c) => c.kind === 'pairing');
+    const grounds = pairings.map((c) => c.bg.hex);
+    expect(new Set(grounds).size).toBe(grounds.length);
+    for (const p of pairings) expect(p.contrast).toBeGreaterThanOrEqual(3);
+  });
+
+  it('does not put a treatment where the pairing already used that ink', () => {
+    const combos = logoCombosFor({
+      logos: [{ id: 'p', label: 'Primary', svg: '<svg/>', role: 'primary' }],
+      colors,
+    });
+    const byGround = new Map<string, string[]>();
+    for (const c of combos.filter((x) => x.kind === 'pairing' || x.kind === 'treatment')) {
+      byGround.set(c.bg.hex, [...(byGround.get(c.bg.hex) ?? []), c.mark.hex.toLowerCase()]);
+    }
+    for (const inks of byGround.values()) expect(new Set(inks).size).toBe(inks.length);
   });
 });

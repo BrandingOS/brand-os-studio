@@ -96,6 +96,8 @@ export interface OnboardingAsset {
    *  even when the file was renamed. */
   contentHash?: string;
   _file?: File;
+  /** Where the item came from when it was not the user's own upload — a logo or link the website scan brought. Loses to uploads wherever the two compete. */
+  origin?: 'website';
 }
 
 export interface AboutSection {
@@ -110,6 +112,10 @@ export interface DefineAnswers {
   /** Slogan the user typed inline on the review page. Overrides whatever was
    *  parsed out of the description; empty/undefined falls back to the parse. */
   slogan?: string;
+  /** Who wrote the description: the user themselves, or an AI whose reply they pasted. */
+  descriptionAuthorship?: 'pasted' | 'written';
+  /** A website address found in the description that the user asked us NOT to read. */
+  ignoredSite?: string;
 }
 
 export interface FeelPalette {

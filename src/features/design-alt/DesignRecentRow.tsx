@@ -2,7 +2,7 @@
 //
 // Reads IDesignStorage.listDesigns(brandId) on mount, sorts newest
 // first, and renders the first 6 as clickable thumbnail tiles. The
-// first tile is always "+ New blank canvas" → /editor/design/:slug,
+// first tile is always "+ New blank canvas" → /b/:slug/editor,
 // matching Canva's "Start with a blank canvas" affordance. Tiles
 // open the unified editor at /b/:slug/design/:designId.
 //
@@ -17,6 +17,7 @@ import { Link } from 'react-router-dom';
 import { Plus, FileImage, ArrowRight } from 'lucide-react';
 import type { Brand } from '@/shared/types/brand';
 import type { DesignSummary, IDesignStorage } from '@/core/types/services';
+import { excludeTemplates } from '@/shared/services/designSummary';
 
 interface Props {
   brand: Brand;
@@ -40,8 +41,11 @@ export function DesignRecentRow({ brand, designStorage }: Props) {
       try {
         const list = await designStorage.listDesigns(brand.id);
         if (cancelled) return;
+        // Brand Kit masters live in the same store as working designs
+        // but do not belong in Recent projects — see excludeTemplates.
+        const working = excludeTemplates(list);
         // Newest first by updatedAt, falling back to createdAt.
-        const sorted = [...list].sort((a, b) => {
+        const sorted = [...working].sort((a, b) => {
           const ta = (a.updatedAt || a.createdAt || '').localeCompare(
             b.updatedAt || b.createdAt || '',
           );
@@ -75,7 +79,7 @@ export function DesignRecentRow({ brand, designStorage }: Props) {
       <div className="dh-recents" role="list">
         {/* New blank canvas tile — always first. */}
         <Link
-          to={`/editor/design/${brand.slug}`}
+          to={`/b/${brand.slug}/editor`}
           className="dh-recent-tile dh-recent-tile--new"
           role="listitem"
         >

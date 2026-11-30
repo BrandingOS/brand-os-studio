@@ -93,12 +93,19 @@ describe('renderIconSet', () => {
     expect(document.body.querySelectorAll('i.fi').length).toBe(before);
   });
 
-  it('draws a full brand set of fifty', async () => {
+  it('draws a whole brand set', async () => {
     const { suggestIconsForBrand } = await import('./suggestIcons');
     const names = suggestIconsForBrand('', 50);
+    expect(names.length).toBeGreaterThan(20);
     const { icons, sheet } = await renderIconSet(names);
-    expect(icons).toHaveLength(50);
+    expect(icons).toHaveLength(names.length);
     expect(icons.every((i) => i.png && i.jpg)).toBe(true);
-    expect(sheet!.match(/<path /g)).toHaveLength(50);
+    expect(sheet!.match(/<path /g)).toHaveLength(names.length);
+  });
+
+  it('draws a set stored at another weight — its stylesheet is loaded too', async () => {
+    const names = ['fi-br-star', 'fi-sr-heart', 'fi-tr-camera'];
+    const { icons } = await renderIconSet(names);
+    expect(icons.map((i) => i.name)).toEqual(['star', 'heart', 'camera']);
   });
 });

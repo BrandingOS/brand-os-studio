@@ -1,15 +1,63 @@
-import type { CSSProperties } from 'react';
+import { Fragment, useEffect, useState } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { MockBrand } from '@/features/setup/data/mockBrand';
 import {
+  cachedRecoloredLogo,
   contrastRatio,
   cssUrl,
   extractWrappedImageUrl,
-  firstLogoColor,
   logoCombosFor,
-  logoToMaskSvg,
-  svgToCssUrl,
+  logoInkOf,
+  recolorLogoPng,
+  recolorLogoSvg,
+  stripLogoBackground,
 } from '../data/recolorLogo';
+import {
+  bestTextOn,
+  formatCmyk,
+  formatHsl,
+  formatRgb,
+  isNearWhite,
+  normalizeHex,
+  paletteFromMockBrand,
+  type PaletteColor,
+} from '../data/colorPaletteExport';
+import { fgOn, fontStack, surface } from './brandStyle';
+// Typography only — its own statement, so the specimen work never has to
+// edit a line another family's agent is also holding. `normalizeHex` is
+// already in scope from `colorPaletteExport` above and is the same function.
+import { contrastOk } from './brandStyle';
+import {
+  PHOTO_TREATMENTS,
+  directionForMock,
+  hasRealPhotos,
+  isPhotoSourceBroken,
+  markPhotoSourceBroken,
+  photoName,
+  rampFor,
+  treatmentCss,
+  treatmentFor,
+  type PhotoTreatmentId,
+} from '../data/photoExport';
 import { FLATICON_RR_NAMES } from '../data/flaticonNames';
+import {
+  UPLOAD_HINT,
+  canonicalGoogleFamily,
+  fontSource,
+  isGoogleFontFamily,
+  parseWeights,
+  type FontSource,
+} from '../data/fontExport';
+import {
+  loadFontFamily,
+  registerUploadedFontFamily,
+} from '@/shared/design-system/fonts';
+// Icons only — kept as their own statements so the Icons work never has to
+// edit a line another family's agent is also holding.
+import { contrastOf, normalizeHex as normalizeIconHex } from './brandStyle';
+import { ICON_WEIGHTS, detectIconWeight } from '../data/iconWeights';
+import { iconLabel } from '../data/iconPacks';
+import { typePx } from './typeFloor';
 
 /**
  * Renderers for the Brand Assets drilldown tiles.
@@ -27,143 +75,639 @@ import { FLATICON_RR_NAMES } from '../data/flaticonNames';
 
 type Props = { brand: MockBrand; templateIndex: number };
 
-/* ─── Logo combo (mark color × bg color) ───────────────────── */
-
-// Neutral surfaces for the "Original" tiles — light and dark chips
-// the unrecolored artwork sits on. Which one wins is decided per
-// logo via `contrastRatio`, never by fresh luminance math.
+// Neutral surfaces for the "Original" tiles — light and dark chips the
+// unrecoloured artwork sits on. Which one wins is decided per logo from
+// its measured/declared ink via `contrastRatio`, never fresh luminance
+// math.
 const ORIGINAL_BG_LIGHT = '#F4F4F5';
 const ORIGINAL_BG_DARK = '#18181B';
 
-export function BrandAssetLogoRenderer({ brand, templateIndex }: Props) {
-  // The first `logos.length` tiles show the ORIGINAL uploaded artwork
-  // unrecolored — mirrors the template list in `brandAssetTemplates`,
-  // which emits one Original entry per logo ahead of the combos.
-  const originalCount = brand.logos.length;
-  if (templateIndex < originalCount) {
-    const original = brand.logos[templateIndex];
-    if (!original) return null;
-    // Pick the neutral the artwork reads on: sample the logo's first
-    // painted color and keep whichever chip contrasts harder against
-    // it. Wrapped `<image>` uploads expose no color — default to the
-    // light chip (uploads are overwhelmingly dark-on-transparent).
-    const sample = firstLogoColor(original.svg);
-    const bg =
-      sample && contrastRatio(sample, ORIGINAL_BG_DARK) > contrastRatio(sample, ORIGINAL_BG_LIGHT)
-        ? ORIGINAL_BG_DARK
-        : ORIGINAL_BG_LIGHT;
-    const originalUrl = extractWrappedImageUrl(original.svg);
+/* ─── The logo system ──────────────────────────────────────── */
+
+/**
+ * The Logos drilldown is the brand's LOGO SYSTEM, not a wall of colour
+ * combinations. Its tiles come from `logoCombosFor` — one ordered list,
+ * shared with `data/logoExport.ts`, so a tile and the file it downloads
+ * are the same decision:
+ *
+ *   originals → contrast-checked pairings → mono treatments
+ *
+ * No usage rules (clear space, minimum size, misuse): those belong to the
+ * Guideline, not to the kit's asset wall.
+ *
+ * ### Why nothing here paints a CSS mask if it can help it
+ *
+ * The old combo tile filled a `mask-image` with the mark colour. On screen
+ * that is correct and cheap. In an export it is blank: html2canvas has no
+ * mask support, and every colour-combo PNG in the Logos zip came out a
+ * coloured rectangle with no logo in it (`.audit/OURS.md` D4). A pairing
+ * therefore draws the REAL artwork (`<img>` for an uploaded raster, inline
+ * SVG for a vector), and a treatment draws a canvas-recoloured PNG. The
+ * mask survives only as the last fallback, for a raster whose canvas is
+ * tainted — right on screen, degraded in a file, never silently blank for
+ * the common case.
+ */
+
+/** `hex` at `alpha`, for construction lines drawn in the logo's own ink. */
+function rgba(hex: string, alpha: number): string {
+  const h = hex.trim().replace('#', '');
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h.slice(0, 6);
+  const n = parseInt(full, 16);
+  if (!Number.isFinite(n)) return hex;
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+/**
+ * The artwork, drawn once.
+ *
+ * `recolor` null keeps the file exactly as uploaded — the only honest way
+ * to show a variant the brand owns. A colour flat-fills the silhouette:
+ * by regex for a true inline vector (synchronous, and it exports), by
+ * canvas for a raster (cached, so the offscreen twin of a tile the user is
+ * already looking at needs no await).
+ */
+function LogoArt({
+  logo,
+  recolor,
+  style,
+  fit = 'box',
+}: {
+  logo: { svg: string; label: string };
+  recolor: string | null;
+  style?: CSSProperties;
+  /**
+   * `box` fills the parent and centres inside it — right for a tile whose
+   * ground is the subject. `natural` takes its HEIGHT from the parent and
+   * lets the width follow the artwork, which is the only way a box drawn
+   * around the logo can hug it: a clear-space diagram whose frame is wider
+   * than the drawing states the wrong margin, and a minimum-size ladder of
+   * fixed-aspect slots leaves a square mark floating in a landscape box.
+   */
+  fit?: 'box' | 'natural';
+}) {
+  const wrappedUrl = extractWrappedImageUrl(logo.svg);
+  const key = wrappedUrl && recolor ? `${recolor}|${wrappedUrl}` : null;
+  const [recolored, setRecolored] = useState<string | null>(() =>
+    wrappedUrl && recolor ? cachedRecoloredLogo(wrappedUrl, recolor) ?? null : null,
+  );
+  useEffect(() => {
+    if (!wrappedUrl || !recolor) {
+      setRecolored(null);
+      return;
+    }
+    const hit = cachedRecoloredLogo(wrappedUrl, recolor);
+    if (hit) {
+      setRecolored(hit);
+      return;
+    }
+    let alive = true;
+    void recolorLogoPng(wrappedUrl, recolor).then((data) => {
+      if (alive && data) setRecolored(data);
+    });
+    return () => {
+      alive = false;
+    };
+    // `key` collapses the pair; both parts are read above.
+  }, [key, wrappedUrl, recolor]);
+
+  const natural = fit === 'natural';
+  const box: CSSProperties = {
+    width: natural ? 'auto' : '100%',
+    height: '100%',
+    display: 'block',
+    objectFit: 'contain',
+    ...style,
+  };
+
+  if (!recolor) {
+    if (wrappedUrl) return <img src={wrappedUrl} alt="" style={box} />;
     return (
-      <div
-        className="brand-asset-render brand-asset-render--logo"
-        style={{ backgroundColor: bg }}
-      >
-        {originalUrl ? (
-          <img src={originalUrl} alt="" className="brand-asset-render-logo-img" />
-        ) : (
-          <span
-            className="brand-asset-render-logo-svg"
-            dangerouslySetInnerHTML={{ __html: original.svg }}
-          />
-        )}
-      </div>
+      <span
+        style={{ ...box, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+        dangerouslySetInnerHTML={{ __html: sizedSvg(stripLogoBackground(logo.svg), fit) }}
+      />
     );
   }
-  const combos = logoCombosFor(brand);
-  const combo = combos[templateIndex - originalCount];
-  if (!combo) return null;
-  const logo = brand.logos[combo.logoIndex];
-  if (!logo) return null;
-  // Render the logo as a CSS mask so the silhouette paints in the
-  // chosen mark color regardless of how the source asset is shaped.
-  //
-  // Two paths:
-  //   • brandToMockBrand-style SVGs wrap the user's asset in
-  //     `<svg><image href="URL"/></svg>`. Browsers refuse to load
-  //     external resources from inside an SVG used as a mask, so the
-  //     wrapper renders blank — we extract the inner URL and use it
-  //     directly as the mask source instead.
-  //   • Pure inline-vector SVGs (text/shape logos) get their fills
-  //     forced to white, then the whole SVG becomes the mask.
-  const wrappedUrl = extractWrappedImageUrl(logo.svg);
-  const maskUrl = wrappedUrl ? cssUrl(wrappedUrl) : svgToCssUrl(logoToMaskSvg(logo.svg));
-  const maskStyle: CSSProperties = {
-    backgroundColor: combo.mark.hex,
-    maskImage: maskUrl,
-    WebkitMaskImage: maskUrl,
-  };
+  if (!wrappedUrl) {
+    return (
+      <span
+        style={{ ...box, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+        dangerouslySetInnerHTML={{
+          __html: sizedSvg(recolorLogoSvg(stripLogoBackground(logo.svg), recolor), fit),
+        }}
+      />
+    );
+  }
+  if (recolored) return <img src={recolored} alt="" style={box} />;
+  const maskUrl = cssUrl(wrappedUrl);
+  return (
+    <span
+      style={{
+        ...box,
+        backgroundColor: recolor,
+        maskImage: maskUrl,
+        WebkitMaskImage: maskUrl,
+        maskSize: 'contain',
+        WebkitMaskSize: 'contain',
+        maskRepeat: 'no-repeat',
+        WebkitMaskRepeat: 'no-repeat',
+        maskPosition: 'center',
+        WebkitMaskPosition: 'center',
+      }}
+    />
+  );
+}
+
+/** Force an inline SVG to take a size — most brand SVGs carry none. In
+ *  `natural` mode the height leads and the viewBox decides the width, which
+ *  is what lets a frame drawn around the artwork hug it. */
+function sizedSvg(svg: string, fit: 'box' | 'natural' = 'box'): string {
+  const size = fit === 'natural' ? 'height:100%;width:auto' : 'width:100%;height:100%';
+  return svg.replace(/<svg\b/i, `<svg style="${size};display:block"`);
+}
+
+function TileFrame({
+  bg,
+  children,
+  padding = '13% 15%',
+  column,
+}: {
+  bg: string;
+  children: ReactNode;
+  padding?: string;
+  column?: boolean;
+}) {
   return (
     <div
       className="brand-asset-render brand-asset-render--logo"
-      style={{ backgroundColor: combo.bg.hex }}
+      style={{
+        width: '100%',
+        height: '100%',
+        position: 'relative',
+        display: 'flex',
+        flexDirection: column ? 'column' : 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: column ? '6%' : 0,
+        padding,
+        backgroundColor: bg,
+        boxSizing: 'border-box',
+        overflow: 'hidden',
+      }}
     >
-      <span className="brand-asset-render-logo-mask" style={maskStyle} />
+      {children}
     </div>
+  );
+}
+
+export function BrandAssetLogoRenderer({ brand, templateIndex }: Props) {
+  const body = fontStack(brand, 'body');
+  const originalCount = brand.logos.length;
+
+  // The first `logos.length` tiles are the brand's own artwork, unaltered
+  // — `brandAssetTemplates` emits one Original per logo ahead of the
+  // system tiles. The ground is the one the variant was DRAWN for, which
+  // the record states (`variant`), measured rather than guessed where the
+  // artwork is a real vector.
+  if (templateIndex < originalCount) {
+    const original = brand.logos[templateIndex];
+    if (!original) return null;
+    const ink = logoInkOf(original, brand.colors.core[0]?.hex ?? '#111113');
+    const bg =
+      contrastRatio(ink, ORIGINAL_BG_DARK) > contrastRatio(ink, ORIGINAL_BG_LIGHT)
+        ? ORIGINAL_BG_DARK
+        : ORIGINAL_BG_LIGHT;
+    return (
+      <TileFrame bg={bg}>
+        <LogoArt logo={original} recolor={null} />
+      </TileFrame>
+    );
+  }
+
+  const tile = logoCombosFor(brand)[templateIndex - originalCount];
+  if (!tile) return null;
+  const logo = brand.logos[tile.sourceIndex];
+  if (!logo) return null;
+
+  return (
+    <TileFrame bg={tile.bg.hex}>
+      <LogoArt logo={logo} recolor={tile.recolor} />
+    </TileFrame>
   );
 }
 
 /* ─── Color swatch ─────────────────────────────────────────── */
 
+/**
+ * The Colors drilldown shows the brand's colours and nothing else: role,
+ * name and the colour's own values (HEX · RGB · CMYK · HSL).
+ *
+ * No contrast levels, no "pairs with" row, no usage split. Which colours may
+ * sit on which is GUIDELINE content, not a brand asset — drawn on the swatch
+ * it read as a second, forbidden palette beside the real one.
+ *
+ * The role is what the colour DOES (`paletteFromMockBrand`), never the slot
+ * it sits in. The generated grey ladder stays out: it is drawn for every
+ * brand and belongs to none of them.
+ */
 export function BrandAssetColorRenderer({ brand, templateIndex }: Props) {
-  const core = brand.colors.core;
-  const accent = brand.colors.accent;
-  // Neutrals are intentionally excluded from the Colors drilldown —
-  // keep the renderer's color array in sync with the template list.
-  const colors = [...core, ...accent];
-  const c = colors[templateIndex];
-  if (!c) return null;
-  // Resolve the usage role for the small-caps label above the name.
-  // Mirrors the editor's mapping: core slots are Primary / Secondary
-  // / Background; accents get the bucket-level "Accent" label.
-  const CORE_ROLES = ['Primary', 'Secondary', 'Background'] as const;
-  const role =
-    templateIndex < core.length
-      ? CORE_ROLES[templateIndex] ?? `Core ${templateIndex + 1}`
-      : 'Accent';
+  const palette = paletteFromMockBrand(brand);
+  if (palette.length === 0) return null;
+  if (templateIndex < palette.length) {
+    return <ColorSwatchTile color={palette[templateIndex]} />;
+  }
+  return null;
+}
+
+/**
+ * One brand colour, fully specified. Everything a print shop, a
+ * stylesheet or an accessibility review asks for is on the tile:
+ * role, name, HEX, RGB, CMYK, HSL, how it behaves on white and on
+ * black, and which of its siblings can be set on it.
+ */
+function ColorSwatchTile({ color }: { color: PaletteColor }) {
+  const hex = normalizeHex(color.hex);
+  const fg = bestTextOn(hex);
+  const spec = (label: string, value: string) => (
+    <span key={label} style={{ whiteSpace: 'nowrap' }}>
+      <span style={{ opacity: 0.6 }}>{label}</span> {value}
+    </span>
+  );
   return (
     <div
       className="brand-asset-render brand-asset-render--color"
-      style={{ backgroundColor: c.hex, color: readableOn(c.hex) }}
+      data-color-role={color.role}
+      style={{
+        backgroundColor: hex,
+        color: fg,
+        flexDirection: 'column',
+        alignItems: 'stretch',
+        justifyContent: 'space-between',
+        // A near-white swatch has no edge of its own against a light
+        // page, so the tile would read as a hole rather than a colour.
+        boxShadow: isNearWhite(hex) ? `inset 0 0 0 1px ${rgba(fg, 0.16)}` : undefined,
+        padding: 0,
+        gap: 0,
+        overflow: 'hidden',
+      }}
     >
-      <span className="brand-asset-render-color-meta">
-        <span className="brand-asset-render-color-role">{role}</span>
-        <span className="brand-asset-render-color-name">{c.name}</span>
-        <span className="brand-asset-render-color-hex">{c.hex.toUpperCase()}</span>
-      </span>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'stretch',
+          justifyContent: 'space-between',
+          flex: 1,
+          minHeight: 0,
+          padding: '11px 13px',
+          gap: 6,
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: 6,
+          }}
+        >
+          <span
+            style={{
+              fontSize: 9,
+              fontWeight: 600,
+              letterSpacing: '0.18em',
+              textTransform: 'uppercase',
+              opacity: 0.85,
+            }}
+          >
+            {color.role}
+          </span>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 'auto' }}>
+          <span
+            style={{ fontSize: 20, fontWeight: 600, letterSpacing: '-0.01em', lineHeight: 1.05 }}
+          >
+            {color.name}
+          </span>
+          <span
+            style={{
+              fontSize: 10,
+              letterSpacing: '0.06em',
+              fontFamily: fontStack(undefined, 'mono'),
+              opacity: 0.9,
+            }}
+          >
+            {hex}
+          </span>
+        </div>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '2px 10px',
+            fontSize: 8,
+            lineHeight: 1.4,
+            letterSpacing: '0.02em',
+            fontFamily: fontStack(undefined, 'mono'),
+            opacity: 0.88,
+          }}
+        >
+          {spec('RGB', formatRgb(hex))}
+          {spec('CMYK', formatCmyk(hex))}
+          {spec('HSL', formatHsl(hex))}
+        </div>
+      </div>
     </div>
   );
 }
 
-/** Pick black / white text per swatch luminance — same heuristic the
- *  editor uses so the drilldown tiles stay readable on every hue. */
-function readableOn(hex: string): '#111113' | '#ffffff' {
-  const m = hex.replace('#', '');
-  const expanded = m.length === 3 ? m.split('').map((c) => c + c).join('') : m;
-  const r = parseInt(expanded.slice(0, 2), 16);
-  const g = parseInt(expanded.slice(2, 4), 16);
-  const b = parseInt(expanded.slice(4, 6), 16);
-  // Standard luminance formula. >150 → use dark text, else light.
-  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
-  return luminance > 150 ? '#111113' : '#ffffff';
+/* ─── Typeface specimen ────────────────────────────────────── */
+
+/**
+ * One TYPEFACE, drawn in itself.
+ *
+ * The tile this replaces was an "Aa" and a family name set in the UI's own
+ * Inter (audit D35) — a specimen of the product, not of the brand. A
+ * typeface tile has one job: prove what the brand's type looks like. So
+ * every glyph on it is set in the family it names, at the weight it
+ * names, and the tile says four things the old one did not:
+ *
+ *   • which weights the brand DECLARED, each drawn at that weight, so a
+ *     brand claiming 400·500·600·700 shows four visibly different cuts;
+ *   • the type SCALE, H1 down to caption, with the sizes, so the family
+ *     is judged at the sizes it will be used at rather than at one;
+ *   • the PAIRING — what this face is for and what the other one does —
+ *     because a typeface decision is never about one face;
+ *   • where the files come from, and a NOTICE when they cannot be had.
+ *     `GT Super` is a foundry family: it is not on Google Fonts, the
+ *     download can only ship a README for it, and until now nothing on
+ *     screen said so (audit D32).
+ *
+ * Sizes are in `cqw` against the tile's own inline size, so the same
+ * component is right at the 260px card, the 333px drilldown tile and a
+ * 4× offscreen export. No `px` literal decides how big anything is.
+ */
+
+/**
+ * The scale, as a share of the tile's width.
+ *
+ * `size` is `px * SCALE_UNIT` — the steps keep their TRUE ratios (48 is
+ * three times 16 on the tile as well as in the label), because a specimen
+ * that flattens the ratios is showing a scale the brand does not have.
+ * `SCALE_UNIT` is the largest value at which all four steps plus the
+ * header, the weight row and the footer fit a 1.6-aspect tile.
+ */
+const SCALE_UNIT = 0.173;
+const TYPE_SCALE_STEPS: ReadonlyArray<{ label: string; px: number; weight: 'heading' | 'body' }> = [
+  { label: 'H1', px: 48, weight: 'heading' },
+  { label: 'H2', px: 32, weight: 'heading' },
+  { label: 'Body', px: 16, weight: 'body' },
+  { label: 'Caption', px: 12, weight: 'body' },
+];
+
+/** The specimen string. Short enough not to wrap at 260px, wide enough to
+ *  show ascenders, descenders, a round and a diagonal. */
+const SPECIMEN_WORD = 'Handgloves';
+
+/**
+ * The CSS stack for ONE declared family.
+ *
+ * `fontStack(brand, role)` answers for a ROLE; this tile is about a
+ * specific entry in `brand.fonts`, which may be the third one. The family
+ * comes first, the brand's own declared fallback second, and a generic
+ * ladder last — chosen from the name, because a serif that falls back to
+ * Helvetica is a different specimen.
+ */
+function specimenStack(font: { family: string; fallback?: string }): string {
+  const name = font.family.trim().replace(/^['"]|['"]$/g, '');
+  const quoted = /^[A-Za-z][A-Za-z0-9-]*$/.test(name) ? name : `'${name}'`;
+  const lower = name.toLowerCase();
+  const generic = /\b(mono|code|courier|consol)/.test(lower)
+    ? 'ui-monospace, SFMono-Regular, Menlo, monospace'
+    : /\bsans\b|sans-/.test(lower)
+      ? 'system-ui, -apple-system, Helvetica, Arial, sans-serif'
+      : /serif|slab|garamond|georgia|times|playfair|baskerville|didot|bodoni|caslon|lora|spectral|cormorant|tiempos|canela|recoleta|super/.test(
+            lower,
+          )
+        ? "Georgia, 'Times New Roman', Times, serif"
+        : 'system-ui, -apple-system, Helvetica, Arial, sans-serif';
+  const declared = font.fallback?.trim();
+  return [quoted, declared, generic].filter(Boolean).join(', ');
 }
 
-/* ─── Font preview ─────────────────────────────────────────── */
+/** What this face is FOR — read off the role the brand gave it. */
+/**
+ * The muted ink, darkened until it can be READ.
+ *
+ * `surface(brand,'card').textMuted` is a palette role, not a promise: on
+ * this brand's near-white card it lands at 3.99:1, and every label on this
+ * tile — the weight numbers, the step names, the pairing line, the "Not
+ * bundled" badge — is set in it at 5 to 7 pixels. A specimen whose
+ * annotations cannot be read is a specimen that only half works, so the
+ * ink is mixed toward the card's own body colour until it clears AA, and
+ * falls back to that colour rather than to a guess.
+ *
+ * The brand's hue is preserved for as long as it can be: the mix walks
+ * toward `text` in quarters and stops at the first step that passes.
+ */
+function mutedInk(tokens: { bg: string; text: string; textMuted: string }): string {
+  if (contrastOk(tokens.textMuted, tokens.bg)) return tokens.textMuted;
+  for (const t of [0.25, 0.5, 0.75]) {
+    const mixed = mixHex(tokens.textMuted, tokens.text, t);
+    if (mixed && contrastOk(mixed, tokens.bg)) return mixed;
+  }
+  return tokens.text;
+}
+
+/** `a` moved `t` of the way toward `b`, in sRGB. */
+function mixHex(a: string, b: string, t: number): string | undefined {
+  const pa = normalizeHex(a);
+  const pb = normalizeHex(b);
+  if (!pa || !pb) return undefined;
+  const channel = (hex: string, i: number) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  const out = [0, 1, 2]
+    .map((i) => Math.round(channel(pa, i) + (channel(pb, i) - channel(pa, i)) * t))
+    .map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0'))
+    .join('');
+  return `#${out}`;
+}
+
+/** What the download can actually ship for this family. */
+const SOURCE_BADGE: Record<FontSource, string> = {
+  uploaded: 'Your files',
+  google: 'Google Fonts',
+  unavailable: 'Not bundled',
+};
 
 export function BrandAssetFontRenderer({ brand, templateIndex }: Props) {
   const f = brand.fonts[templateIndex];
+  const family = f?.family ?? '';
+  const files = f?.files;
+  // Load the face the tile is a specimen OF. Uploaded bytes win — they are
+  // the cut the user owns. A family that is not on Google is never asked
+  // for: the request 400s and Chrome reports it as an error the user can
+  // see, which is exactly what this tile is here to explain in words
+  // instead (see `isGoogleFontFamily`).
+  useEffect(() => {
+    if (!family) return;
+    if (files && files.length > 0) registerUploadedFontFamily(family, files);
+    else if (isGoogleFontFamily(family)) loadFontFamily(family);
+  }, [family, files]);
+
   if (!f) return null;
-  const stack = `${f.family}, ${f.fallback ?? 'sans-serif'}`;
+
+  const tokens = surface(brand, 'card');
+  const source = fontSource(f);
+  const weights = parseWeights(f.weights);
+  const heaviest = weights[weights.length - 1] ?? 400;
+  const lightest = weights[0] ?? 400;
+  const stack = specimenStack(f);
+  const label = canonicalGoogleFamily(family) ?? family;
+
+  // Every annotation on this tile is set in the muted ink at five to seven
+  // pixels, so the ink has to be one that can be read at that size.
+  const muted = mutedInk(tokens);
+
+  const eyebrow: CSSProperties = {
+    fontSize: '2.8cqw',
+    fontWeight: 600,
+    letterSpacing: '0.14em',
+    textTransform: 'uppercase',
+    lineHeight: 1,
+    color: muted,
+    whiteSpace: 'nowrap',
+  };
+
   return (
-    <div className="brand-asset-render brand-asset-render--font">
-      <span className="brand-asset-render-font-sample" style={{ fontFamily: stack }}>
-        Aa
+    <div
+      className="brand-asset-render brand-asset-render--font"
+      // The OUTER box only declares the container. Nothing on it may be
+      // sized in `cqw`: a container's own properties cannot query itself,
+      // so the unit silently resolves against the next container out — the
+      // viewport — and a 5cqw padding on a 333px tile came out 79px. The
+      // padding, the gaps and every type size live on the inner box, which
+      // is a normal descendant and resolves against this one.
+      style={{
+        containerType: 'inline-size',
+        display: 'block',
+        padding: 0,
+        background: tokens.bg,
+        color: tokens.text,
+        overflow: 'hidden',
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          alignItems: 'stretch',
+          gap: '1.4cqw',
+          padding: '4.4cqw 5cqw',
+          height: '100%',
+          boxSizing: 'border-box',
+        }}
+      >
+      {/* Role + where the files come from. */}
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '2cqw' }}>
+        <span style={eyebrow}>{f.role || 'Typeface'}</span>
+        <span style={{ ...eyebrow, opacity: 0.85 }}>{SOURCE_BADGE[source]}</span>
+      </div>
+
+      {/* The family, set in itself, at the heaviest weight it declares. */}
+      <span
+        style={{
+          fontFamily: stack,
+          fontWeight: heaviest,
+          fontSize: '5.6cqw',
+          lineHeight: 1.05,
+          letterSpacing: '-0.02em',
+          color: tokens.text,
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+        }}
+      >
+        {label}
       </span>
-      <span className="brand-asset-render-font-meta">
-        <span className="brand-asset-render-font-role">{f.role}</span>
-        <span className="brand-asset-render-font-family" style={{ fontFamily: stack }}>
-          {f.family}
-        </span>
-      </span>
+
+      {/* Every declared weight, each drawn at that weight. */}
+      <div style={{ display: 'flex', gap: '2.6cqw', alignItems: 'baseline', flexWrap: 'nowrap', overflow: 'hidden' }}>
+        {weights.map((w) => (
+          <span
+            key={w}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'flex-start',
+              gap: '0.4cqw',
+              minWidth: 0,
+            }}
+          >
+            <span
+              style={{
+                fontFamily: stack,
+                fontWeight: w,
+                fontSize: '4cqw',
+                lineHeight: 1,
+                color: tokens.text,
+              }}
+            >
+              Aa
+            </span>
+            <span style={{ ...eyebrow, fontSize: '2.3cqw', letterSpacing: '0.08em' }}>{w}</span>
+          </span>
+        ))}
+      </div>
+
+      {/* The scale — the family judged at the sizes it will be used at. */}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.6cqw',
+          borderTop: `0.35cqw solid ${tokens.border}`,
+          paddingTop: '1.8cqw',
+        }}
+      >
+        {TYPE_SCALE_STEPS.map((step) => (
+          <span
+            key={step.label}
+            style={{
+              display: 'flex',
+              alignItems: 'baseline',
+              justifyContent: 'space-between',
+              gap: '2cqw',
+              overflow: 'hidden',
+            }}
+          >
+            <span
+              style={{
+                fontFamily: stack,
+                fontWeight: step.weight === 'heading' ? heaviest : lightest,
+                fontSize: `${(step.px * SCALE_UNIT).toFixed(2)}cqw`,
+                lineHeight: 1.1,
+                letterSpacing: step.px >= 32 ? '-0.02em' : '0',
+                color: tokens.text,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {SPECIMEN_WORD}
+            </span>
+            <span style={{ ...eyebrow, fontSize: '2.3cqw', letterSpacing: '0.06em', flex: '0 0 auto' }}>
+              {step.label} {step.px}
+            </span>
+          </span>
+        ))}
+      </div>
+
+      {/* Only a status, never guidance: usage belongs to the Guideline. */}
+      {source === 'unavailable' ? (
+        <span style={{ fontSize: '2.5cqw', lineHeight: 1.35, color: muted }}>{UPLOAD_HINT}</span>
+      ) : null}
+      </div>
     </div>
   );
 }
@@ -188,56 +732,415 @@ function bareNameToFlaticon(value: string): string | null {
   return FLATICON_RR_SET.has(candidate) ? candidate : null;
 }
 
+/**
+ * The specimen sizes, largest first.
+ *
+ * These are REAL pixels, not a proportion of the tile. An icon set is
+ * specified the way a typeface is — "does it survive at 24?" is the only
+ * question anyone actually asks of one — so a tile that showed a single
+ * 64px glyph answered nothing, and three glyphs whose captions said 24/32/48
+ * while measuring something else would answer it dishonestly. The drilldown
+ * lays these out at the 260px width every renderer here is drawn for, so the
+ * numbers on the tile are the numbers on the screen.
+ *
+ * Largest first so the export's `querySelector('i')` — which reads the
+ * codepoint and the resolved tint off the FIRST glyph it finds — lands on the
+ * one drawn at the size the artwork was designed against.
+ */
+const ICON_SPECIMEN_SIZES = [48, 32, 24] as const;
+
+/** The tint the brand has DECIDED on, or its primary colour. */
+function iconTintOf(brand: MockBrand): string {
+  return (
+    normalizeIconHex(brand.iconTint) ??
+    normalizeIconHex(brand.colors.core[0]?.hex) ??
+    '#111113'
+  );
+}
+
+/**
+ * One icon, specified.
+ *
+ * ### What this tile is for
+ *
+ * The Icons drilldown used to be fifty 335×238 tiles each holding one 64px
+ * glyph and nothing else (audit D59) — seventeen screens of scrolling that
+ * told you the brand owned a camera, and not what its icons LOOK like. It also
+ * showed the same glyph however the brand had been saved: the weight and the
+ * tint the user picked in the editor were applied live and then gone on the
+ * next paint (audit D11).
+ *
+ * So the tile is now a specimen and it reads the PERSISTED decision:
+ *
+ *  • **The weight is in the name.** `fi-br-camera` IS the bold camera — a
+ *    UICONS class name carries its own weight, which is why nothing here
+ *    stores one separately. `detectIconWeight` reads it back and the tile
+ *    says which one it is.
+ *  • **The tint is `brand.iconTint`**, which arrives from
+ *    `guidelines.iconography.tint` through the Setup projection, falling back
+ *    to the brand's primary. `--bk-icon-tint` still overrides it so the
+ *    drilldown's live preview keeps working while a tint is being chosen.
+ *  • **The well's ground is chosen so the tint can be SEEN.** A brand whose
+ *    primary is near-white had an invisible icon set on a white card; the well
+ *    flips to whichever of black/white the tint reads on, and only then. The
+ *    captions stay outside the well, on the card's own ground, so an override
+ *    of one can never make the other unreadable.
+ */
 export function BrandAssetIconRenderer({ brand, templateIndex }: Props) {
   const src = brand.icons[templateIndex];
   if (!src) return null;
   const trimmed = src.trim();
   const flaticonClass = isFlaticonClass(trimmed) ? trimmed : bareNameToFlaticon(trimmed);
-  // Paint the glyph in the brand's primary color so the Icons drilldown
-  // reads as part of the brand identity. We resolve color through the
-  // CSS custom property `--bk-icon-tint` first so an ancestor (the
-  // drilldown's global Edit popover) can swap the kit's tint without
-  // each renderer holding its own state.
-  const tintColor = brand.colors.core[0]?.hex;
-  const tintStyle: CSSProperties | undefined = tintColor
-    ? { color: `var(--bk-icon-tint, ${tintColor})` }
-    : { color: 'var(--bk-icon-tint, currentColor)' };
-  if (flaticonClass) {
-    return (
-      <div className="brand-asset-render brand-asset-render--icon" style={tintStyle}>
+
+  const tokens = surface(brand, 'card');
+  const tint = iconTintOf(brand);
+  // Symmetric by definition: whichever of black/white reads ON the tint is
+  // also the ground the tint reads on.
+  const wellBg = contrastOf(tint, tokens.bg) >= 3 ? tokens.bg : fgOn(tint);
+  const weight = flaticonClass ? detectIconWeight(flaticonClass) : null;
+  const weightLabel = weight
+    ? ICON_WEIGHTS.find((w) => w.id === weight)?.label ?? 'Regular'
+    : 'Artwork';
+
+  const caption: CSSProperties = {
+    fontFamily: fontStack(brand, 'body'),
+    fontSize: '8px',
+    fontWeight: 600,
+    letterSpacing: '0.12em',
+    textTransform: 'uppercase',
+    lineHeight: 1,
+    // The card's own ink, not its muted twin. At 8px a muted grey measures
+    // ~4.0:1 on a white card — under AA, and the sweep is budget zero. A
+    // caption this small is already separated from the name by SIZE, WEIGHT
+    // and TRACKING; it does not also need to be paler.
+    color: tokens.text,
+    whiteSpace: 'nowrap',
+  };
+
+  /** One glyph at one size — the webfont, an inline vector or a raster. */
+  const glyph = (size: number, key: number) => {
+    if (flaticonClass) {
+      return (
         <i
-          className={`fi ${flaticonClass} brand-asset-render-icon-glyph`}
+          key={key}
+          className={`fi ${flaticonClass} bk-icon-specimen-glyph`}
+          style={{ fontSize: typePx(size), lineHeight: 1, display: 'block' }}
           aria-hidden
         />
-      </div>
-    );
-  }
-  const isInlineSvg = trimmed.startsWith('<svg');
-  return (
-    <div className="brand-asset-render brand-asset-render--icon" style={tintStyle}>
-      {isInlineSvg ? (
+      );
+    }
+    if (trimmed.startsWith('<svg')) {
+      return (
         <span
-          className="brand-asset-render-icon-glyph"
+          key={key}
+          className="bk-icon-specimen-glyph"
+          style={{ width: size, height: size, display: 'block' }}
           dangerouslySetInnerHTML={{ __html: src }}
         />
-      ) : (
-        <img src={src} alt="" className="brand-asset-render-icon-img" />
-      )}
+      );
+    }
+    return (
+      <img
+        key={key}
+        src={src}
+        alt=""
+        className="bk-icon-specimen-glyph"
+        style={{ width: size, height: size, display: 'block', objectFit: 'contain' }}
+      />
+    );
+  };
+
+  return (
+    // The root class is load-bearing: the Icons download collects tiles by
+    // `.brand-asset-render--icon` and reads the glyph off the `<i>` inside.
+    // Every visual property is set INLINE so it beats the stylesheet's older
+    // one-glyph rules without editing a file three other families share.
+    <div
+      className="brand-asset-render brand-asset-render--icon"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'stretch',
+        justifyContent: 'space-between',
+        gap: '8px',
+        padding: '12px 14px',
+        background: tokens.bg,
+        color: tokens.text,
+        borderRadius: 'inherit',
+        overflow: 'hidden',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
+        <span style={caption}>{weightLabel}</span>
+        <span style={{ ...caption, letterSpacing: '0.06em' }}>{tint.toUpperCase()}</span>
+      </div>
+
+      {/* The specimen. The GROUP is centred in the well and the glyphs inside
+          it sit on one line — baseline alignment is what makes three sizes
+          read as one family rather than three unrelated drawings, but a group
+          pinned to the bottom of the well makes the tile look bottom-heavy. */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flex: '1 1 auto',
+          minHeight: 0,
+          padding: '6px 10px',
+          borderRadius: '10px',
+          background: `var(--bk-icon-bg, ${wellBg})`,
+          color: `var(--bk-icon-tint, ${tint})`,
+        }}
+      >
+        <span style={{ display: 'flex', alignItems: 'flex-end', gap: '14px' }}>
+          {ICON_SPECIMEN_SIZES.map((size, i) => glyph(size, i))}
+        </span>
+      </div>
+
+      {/*
+        THE TILE DOES NOT PRINT ITS OWN NAME.
+        Every tile in the drilldown is captioned with the design's name
+        directly underneath it, so an icon whose name was also set inside the
+        artwork said "Chart Line Up" twice, on all twenty-eight of them (QA
+        Q27). The name belongs to the caption; the tile is the specimen, and
+        what only the tile can say is the sizes it is drawn at.
+      */}
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end' }}>
+        <span style={caption}>{ICON_SPECIMEN_SIZES.join(' · ')} px</span>
+      </div>
     </div>
   );
 }
 
 /* ─── Photo ────────────────────────────────────────────────── */
 
+/**
+ * The brand's photography — the pictures it actually owns, and nothing else.
+ *
+ * Three defects met on this tile, and all three were the same lie told three
+ * ways: a placeholder shown as photography.
+ *
+ *  • **D14.** One brand showed twelve copies of a stock 3D render as "Photos
+ *    01–12"; the other showed an empty beige tile chipped "SLOT A". Neither
+ *    brand had a photograph. A photo tile now paints ONE thing — a file that
+ *    is in this brand's Library and that the browser could decode — and when
+ *    there is none it says so in words instead of drawing a slot.
+ *
+ *  • **D1.** The tile is also where a broken source is MEASURED. `/images/
+ *    grain.png` does not exist, and a dev server answers a missing path with
+ *    the SPA document at status 200, so it painted as a broken-image glyph and
+ *    was still counted, still exported, still zipped as `photo-1.html`. The
+ *    `<img>` error handler reports the url to `markPhotoSourceBroken`, which
+ *    is the same cache the exporter and the completion counter read.
+ *
+ *  • **D46.** So "is Photos done?" has exactly one answer — `hasRealPhotos` —
+ *    and the tile, the sidebar and the export cannot disagree about it.
+ *
+ * The treatment is the second half of a brand's photography: a picture is not
+ * on-brand because of what is in it, it is on-brand because of how it is
+ * always treated. The tile paints the treatment the art direction puts this
+ * photo in, and on hover offers the other three, so the choice is made while
+ * looking at the actual picture. The overlay pair below is the CSS spelling of
+ * the same shadow → highlight ramp the exported PNG is rendered through
+ * (`photoExport.treatmentCss` / `applyRamp`), so the preview is the file.
+ */
 export function BrandAssetPhotoRenderer({ brand, templateIndex }: Props) {
-  const p = brand.photos[templateIndex];
-  if (!p) return null;
+  // Indexed against the RAW list, because that is what the drilldown built its
+  // template ids from — filtering here would slide every tile up by one.
+  const p = brand.photos?.[templateIndex];
+  const direction = directionForMock(brand);
+  const [broken, setBroken] = useState(false);
+  const [hovering, setHovering] = useState(false);
+  const [preview, setPreview] = useState<PhotoTreatmentId | null>(null);
+
+  // A different photo in the same slot is a different picture: forget what was
+  // measured and previewed about the last one.
+  useEffect(() => {
+    setBroken(false);
+    setPreview(null);
+  }, [p?.src]);
+
+  const hidden = Boolean(p?.id) && (direction.hidden ?? []).includes(p.id);
+  const unusable = !p?.src || hidden || broken || isPhotoSourceBroken(p.src);
+  if (unusable) {
+    // Only the FIRST tile explains itself, and only when the brand really has
+    // nothing to show. A grid of six identical "no photos yet" cards is the
+    // twelve-identical-tiles defect wearing an apology.
+    if (templateIndex > 0 || hasRealPhotos(brand, direction)) return null;
+    return <PhotoEmptyTile brand={brand} />;
+  }
+
+  const treatment = preview ?? treatmentFor(p.id, direction);
+  const css = treatmentCss(treatment, brand);
+  const caption = photoName(brand, p, templateIndex);
+
   return (
     <div
       className="brand-asset-render brand-asset-render--photo"
-      style={{ backgroundImage: `url(${p.src})` }}
+      style={{ overflow: 'hidden', background: '#0d0d10' }}
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => {
+        setHovering(false);
+        setPreview(null);
+      }}
     >
-      <span className="brand-asset-render-photo-slot">Slot {p.slot}</span>
+      {/* The picture and its ramp are one stack: grayscale, then the shadow
+          colour as a floor (`lighten`) and the highlight as a ceiling
+          (`multiply`). Isolated so the blend modes cannot reach the caption. */}
+      <span style={{ position: 'absolute', inset: 0, isolation: 'isolate' }}>
+        <img
+          src={p.src}
+          alt=""
+          onError={() => {
+            markPhotoSourceBroken(p.src);
+            setBroken(true);
+          }}
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            display: 'block',
+            filter: css.filter,
+          }}
+        />
+        {css.overlays.map((o) => (
+          <span
+            key={o.mixBlendMode}
+            aria-hidden
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: o.background,
+              mixBlendMode: o.mixBlendMode,
+              pointerEvents: 'none',
+            }}
+          />
+        ))}
+      </span>
+
+      {/* The caption is the asset's own name — what the user called the file
+          — on an opaque scrim, so it reads over any photograph. */}
+      <span
+        className="brand-asset-render-photo-slot"
+        style={{
+          position: 'relative',
+          maxWidth: '86%',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+          // The shared chip class is an EYEBROW — uppercase, wide-tracked. A
+          // caption is the picture's own name, in the brand's own text face,
+          // and the DS reserves uppercase for eyebrows.
+          fontFamily: fontStack(brand, 'body'),
+          textTransform: 'none',
+          letterSpacing: 0,
+          fontSize: 11,
+        }}
+      >
+        {caption}
+      </span>
+
+      {/* Hover only — an offscreen export never hovers, so the treatment
+          switcher can never end up rasterized into a deliverable. */}
+      {hovering ? (
+        <span
+          style={{
+            position: 'absolute',
+            top: 8,
+            right: 8,
+            display: 'flex',
+            gap: 4,
+            padding: 3,
+            borderRadius: 8,
+            background: 'rgba(17, 17, 20, 0.72)',
+            backdropFilter: 'blur(8px)',
+          }}
+        >
+          {PHOTO_TREATMENTS.map((t) => {
+            const active = t.id === treatment;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                title={`${t.label} — ${t.hint}`}
+                aria-label={`Preview ${t.label}`}
+                aria-pressed={active}
+                onClick={(e) => {
+                  // The tile itself is the pick-this-variant control.
+                  e.stopPropagation();
+                  e.preventDefault();
+                  setPreview(t.id);
+                }}
+                style={{
+                  width: 18,
+                  height: 18,
+                  borderRadius: 5,
+                  border: active ? '1.5px solid #ffffff' : '1.5px solid rgba(255,255,255,0.35)',
+                  background: treatmentChipBackground(t.id, brand),
+                  cursor: 'pointer',
+                  padding: 0,
+                }}
+              />
+            );
+          })}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** The swatch that stands for a treatment: its own ramp, drawn as a gradient. */
+function treatmentChipBackground(id: PhotoTreatmentId, brand: MockBrand): string {
+  const ramp = rampFor(id, brand);
+  if (!ramp) return 'linear-gradient(135deg, #b8b8bc, #f2f2f4)';
+  return `linear-gradient(135deg, ${ramp.shadow}, ${ramp.highlight})`;
+}
+
+/**
+ * The honest empty state.
+ *
+ * One tile, never a row of them, and it says where photographs come from —
+ * the brand's Library — because that is the only place they can come from.
+ */
+function PhotoEmptyTile({ brand }: { brand: MockBrand }) {
+  const tokens = surface(brand, 'subtle');
+  const bg = tokens.bg;
+  const ink = tokens.text;
+  return (
+    <div
+      className="brand-asset-render"
+      data-testid="photos-empty"
+      style={{
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        padding: '10% 12%',
+        textAlign: 'center',
+        background: bg,
+        color: ink,
+      }}
+    >
+      <span
+        style={{
+          fontFamily: fontStack(brand, 'heading'),
+          fontSize: 13,
+          fontWeight: 600,
+          letterSpacing: '-0.01em',
+        }}
+      >
+        No photos yet
+      </span>
+      <span
+        style={{
+          fontFamily: fontStack(brand, 'body'),
+          fontSize: 11,
+          lineHeight: 1.45,
+          opacity: 0.85,
+        }}
+      >
+        Add photography from your Library and it appears here.
+      </span>
     </div>
   );
 }

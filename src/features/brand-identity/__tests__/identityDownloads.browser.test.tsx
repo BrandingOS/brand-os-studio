@@ -18,6 +18,7 @@ import JSZip from 'jszip';
 import { Toaster } from 'sonner';
 import type { Brand } from '@/shared/types/brand';
 import { BrandIdentityPage } from '../BrandIdentityPage';
+import { brandIconSet } from '@/features/brand-kit/data/suggestIcons';
 
 const dataSvg = (markup: string) => `data:image/svg+xml;base64,${btoa(markup)}`;
 
@@ -203,9 +204,9 @@ describe('when the icon font cannot be loaded', () => {
     fireEvent.click(button(/download complete identity/i));
     await waitFor(() => expect(saved).toHaveLength(2), { timeout: 15_000 });
     const paths = Object.keys((await savedZip(1)).files);
-    expect(paths.filter((p) => /^icons\/svg\/.+\.svg$/.test(p))).toHaveLength(50);
-    expect(paths.filter((p) => /^icons\/png\/.+\.png$/.test(p))).toHaveLength(50);
-    expect(paths.filter((p) => /^icons\/jpg\/.+\.jpg$/.test(p))).toHaveLength(50);
+    expect(paths.filter((p) => /^icons\/svg\/.+\.svg$/.test(p))).toHaveLength(brandIconSet(brand()).length);
+    expect(paths.filter((p) => /^icons\/png\/.+\.png$/.test(p))).toHaveLength(brandIconSet(brand()).length);
+    expect(paths.filter((p) => /^icons\/jpg\/.+\.jpg$/.test(p))).toHaveLength(brandIconSet(brand()).length);
   });
 });
 
@@ -273,7 +274,8 @@ describe('Download complete identity', () => {
 
     // The brand's icon set — drawn from the real font, three formats each.
     const icons = JSON.parse(await zip.file('brand.json')!.async('string')).icons;
-    expect(icons.names).toHaveLength(50);
+    // Exactly the set Setup shows — every icon in it, nothing padded.
+    expect(icons.names).toEqual(brandIconSet(brand()).map((n) => n.replace(/^fi-[a-z]{2}-/, '')));
     for (const name of icons.names as string[]) {
       expect(paths).toContain(`icons/svg/${name}.svg`);
       expect(paths).toContain(`icons/png/${name}.png`);

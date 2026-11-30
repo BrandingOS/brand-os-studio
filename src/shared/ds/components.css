@@ -148,6 +148,11 @@
   box-shadow: 0 0 0 3px var(--ds-focus-ring);
   border-color: var(--ds-focus-border);
 }
+.ds-input:disabled,
+.ds-textarea:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 .ds-input--error,
 .ds-input--error:focus {
   border-color: var(--ds-error-border);
@@ -228,6 +233,17 @@
   background: none;
   font-family: var(--ds-font);
   text-align: left;
+}
+.ds-select-value {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ds-select-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ds-select-option:hover {
   background: var(--ds-surface-hover);
@@ -394,6 +410,12 @@
 .ds-chip:focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px var(--ds-focus-ring);
+}
+/* Same disabled reading as `.ds-btn` — the DS has one answer to "this
+   control is here but cannot be used", and a chip is a control. */
+.ds-chip:disabled {
+  opacity: 0.4;
+  pointer-events: none;
 }
 
 .ds-badge {
@@ -572,20 +594,80 @@
   padding: var(--ds-space-6);
   animation: ds-fade-in var(--ds-duration-modal) var(--ds-ease);
 }
+/* Three bands, one scroller. The head and the action row are pinned inside
+   the box and only `.ds-modal-body` scrolls, so the primary action is on
+   screen the moment the dialog opens however tall its content is. */
+.ds-modal--lg {
+  max-width: 860px;
+}
 .ds-modal {
   background: var(--ds-surface);
   border-radius: var(--ds-radius-panel);
   box-shadow: 0 4px 10px rgba(20, 18, 14, 0.08), 0 16px 40px rgba(20, 18, 14, 0.2);
-  padding: 24px 28px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
   max-width: 620px;
   width: 100%;
   max-height: calc(100vh - 48px);
-  overflow-y: auto;
+  overflow: hidden;
   font-family: var(--ds-font);
   animation: ds-modal-in var(--ds-duration-modal) var(--ds-ease);
+}
+.ds-modal-head {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 24px 28px 12px;
+}
+.ds-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 28px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ds-modal-body::-webkit-scrollbar { width: 6px; }
+.ds-modal-body::-webkit-scrollbar-thumb {
+  background: var(--ds-border-strong);
+  border-radius: 999px;
+}
+/* The hairline is what says "the body continues above me" — the old
+   layout gave the reader nothing at all. */
+.ds-modal-foot {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 28px 18px;
+  border-top: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+}
+.ds-modal-foot-quiet { display: flex; gap: 6px; align-items: center; }
+.ds-modal-foot-main { display: flex; gap: 8px; align-items: center; }
+/* A modal with no body content should not open a 20px empty band. */
+.ds-modal-body:empty { padding: 0; }
+
+/* On a phone the action row's two groups do not fit one line — "Export
+   everything" ran off the right edge of the panel. They stack instead:
+   presets first, then the decision, right-aligned where it always is. */
+@media (max-width: 560px) {
+  .ds-modal-head { padding: 20px 18px 10px; }
+  .ds-modal-body { padding: 4px 18px 16px; }
+  .ds-modal-foot {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 18px 16px;
+  }
+  .ds-modal-foot-quiet { flex-wrap: wrap; }
+  .ds-modal-foot-main { justify-content: flex-end; }
+  .ds-modal-foot-quiet:empty { display: none; }
 }
 .ds-modal-title {
   font-size: 19px;
@@ -889,6 +971,25 @@
   transform-origin: center;
   animation: ds-mark-dot 1.2s var(--ds-ease) infinite;
 }
+/* The mark used AS the logo, so it is never quite still. Deliberately unlike
+   the loader above: no opacity at all, and slow enough that the eye reads a
+   drift rather than a spin — a logo permanently wearing the loader would say
+   the app is permanently busy. The mark is eight-fold symmetric, so a quarter
+   turn is a full cycle and the loop is seamless. */
+.ds-mark-idle {
+  transform-origin: center;
+  animation: ds-mark-idle 20s linear infinite;
+  will-change: transform;
+}
+@keyframes ds-mark-idle {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(90deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ds-mark-idle {
+    animation: none;
+  }
+}
 .ds-loading-pill {
   display: inline-flex;
   align-items: center;
@@ -900,4 +1001,104 @@
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ds-text-secondary);
+}
+
+/* ── Slider ──────────────────────────────────────────────────────────────
+ *
+ * The vendor pseudo-elements are written as SEPARATE blocks on purpose. A
+ * browser drops an entire rule when it meets a pseudo-element it does not
+ * recognise, so grouping `::-webkit-slider-thumb` with `::-moz-range-thumb`
+ * would leave one engine with an unstyled thumb. The repetition is the fix.
+ */
+.ds-slider-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  font-family: var(--ds-font);
+}
+.ds-slider-field[data-disabled] {
+  opacity: 0.4;
+}
+.ds-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+}
+.ds-slider-label {
+  font-size: 12px;
+  color: var(--ds-text-secondary);
+}
+.ds-slider-value {
+  font-family: var(--ds-font-mono);
+  font-size: 11px;
+  color: var(--ds-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.ds-slider:disabled {
+  cursor: not-allowed;
+}
+
+/* Track */
+.ds-slider::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-dash);
+}
+.ds-slider::-moz-range-track {
+  height: 3px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-dash);
+}
+
+/* Thumb. The webkit margin centres it on a 3px track: webkit positions the
+   thumb from the track's top edge, Firefox centres it for you. */
+.ds-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5.5px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-accent);
+  border: 2px solid var(--ds-surface);
+  box-shadow: var(--ds-shadow-sm);
+  transition: transform var(--ds-duration-state) var(--ds-ease);
+}
+.ds-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-accent);
+  border: 2px solid var(--ds-surface);
+  box-shadow: var(--ds-shadow-sm);
+  transition: transform var(--ds-duration-state) var(--ds-ease);
+}
+.ds-slider:not(:disabled):hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+.ds-slider:not(:disabled):hover::-moz-range-thumb {
+  transform: scale(1.12);
+}
+
+/* Focus is the house 3px charcoal ring, on the thumb rather than the box —
+   the input is 100% wide and a ring around it would frame the whole row. */
+.ds-slider:focus {
+  outline: none;
+}
+.ds-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--ds-focus-ring);
+}
+.ds-slider:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px var(--ds-focus-ring);
 }

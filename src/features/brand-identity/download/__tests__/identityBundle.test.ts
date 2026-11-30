@@ -363,14 +363,14 @@ describe('icons — the brand’s set, three formats each', () => {
 
   it('exports the icons Setup shows — the same list, from the same function', async () => {
     // No stand-in list: the real suggester, as the bundle would call it.
-    const { suggestIconsForBrandRecord } = await import('@/features/brand-kit/data/suggestIcons');
+    const { brandIconSet } = await import('@/features/brand-kit/data/suggestIcons');
     const w = world();
     const model = modelOf();
     const { writer } = await assembleIdentityBundle(model, { ...w, listIcons: undefined });
-    const expected = suggestIconsForBrandRecord(model.brand).map((n) => n.replace(/^fi-rr-/, ''));
-    expect(expected).toHaveLength(50);
+    const expected = brandIconSet(model.brand).map((n) => n.replace(/^fi-rr-/, ''));
+    expect(expected.length).toBeGreaterThan(0);
     expect(JSON.parse(await read(writer, 'brand.json')).icons.names).toEqual(expected);
-    expect(w.renderIcons).toHaveBeenCalledWith(suggestIconsForBrandRecord(model.brand));
+    expect(w.renderIcons).toHaveBeenCalledWith(brandIconSet(model.brand));
   });
 
   it('names them in brand.json, the README and the guide', async () => {

@@ -19,6 +19,17 @@
   gap: 10px;
   margin: 0;
   cursor: pointer;
+  border-radius: 14px;
+}
+/* Focus is a 3px charcoal ring, never blue. The card is a `role="button"`
+   figure, so with no rule of its own it wore Chrome's default
+   `outline: 1px auto rgb(0,95,204)` (QA Q20) — the one colour the DS says a
+   focus ring is never. The ring goes on the CARD, not the cover, so the
+   label is inside it: same relationship `.panel-item` already has with
+   `.panel-item-body`. */
+[data-workspace] .bk-card:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ds-focus-ring);
 }
 
 /* Frame — border + radius + shadow, transparent inside. The
@@ -72,6 +83,15 @@
   z-index: 2;
   pointer-events: none;
 }
+/* Same rule, same reason, one level up: `.bk-card` also carries
+   `will-change: opacity` for the page's wave reveal, so a card's own
+   download menu is ordered only within that card. */
+[data-workspace] .bk-card:hover,
+[data-workspace] .bk-card:focus-within,
+[data-workspace] .bk-card.is-ctx-active {
+  position: relative;
+  z-index: 4;
+}
 [data-workspace] .bk-card:hover .bk-card-actions,
 [data-workspace] .bk-card:focus-within .bk-card-actions,
 [data-workspace] .bk-card.is-ctx-active .bk-card-actions {
@@ -107,34 +127,25 @@
   padding-left: 2px;
 }
 
-/* ─── Card editor (90vw × 90vh) ────────────────────────────── */
-
-/* Backdrop carries data-theme so the dialog inside keeps the same
-   light/dark tokens as the workspace it was launched from. */
-.bk-editor-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: grid;
-  place-items: center;
-  background: rgba(15, 17, 22, 0.55);
-  backdrop-filter: blur(8px) saturate(140%);
-  -webkit-backdrop-filter: blur(8px) saturate(140%);
-  animation: bk-editor-fade 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-@keyframes bk-editor-fade {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-
-.bk-editor-backdrop {
-  /* Editor-scoped aliases, re-based onto the canonical DS tokens
-     (convergence doc §4 local-var pattern). The backdrop carries
-     data-theme, so the DS dark map resolves these automatically —
-     the old hand-maintained dark override block is gone. --bke-muted /
-     --bke-surface-hover / --bke-ring / --bke-text-tertiary were used
-     but never DEFINED (resolving only via per-usage fallbacks; one
-     hover had none and silently dropped) — now real. */
+/* ─── Card editor — a DOCKED COLUMN, not a dialog ──────────────
+ *
+ * What used to live here: `.bk-editor-backdrop`, a fixed full-viewport
+ * layer at `z-index: 1000` carrying an `rgba(15,17,22,.55)` scrim and an
+ * 8px backdrop blur, with a 92vw × 90vh two-card grid inside it. It is
+ * gone, and it must not come back: the editor now IS a column of the
+ * page (`components/kitDock.css`), so the kit it edits stays visible and
+ * clickable beside it.
+ *
+ * `.bk-editor` is the class the panel root still carries. It is no
+ * longer a layout — the dock owns width, height, stickiness and
+ * scrolling — it is the SCOPE that the editor's own `--bke-*` aliases
+ * are declared on, which is why every `.bk-editor-*` rule below still
+ * resolves. The aliases re-base onto the canonical DS tokens
+ * (convergence doc §4), and the DS dark map resolves through whatever
+ * `data-theme` the workspace is wearing, so there is no dark override
+ * block to maintain.
+ */
+.bk-editor {
   --bke-surface: var(--ds-surface);
   --bke-surface-2: var(--ds-surface-subtle);
   --bke-surface-hover: var(--ds-surface-hover);
@@ -145,24 +156,30 @@
   --bke-border: var(--ds-border);
   --bke-border-strong: var(--ds-border-strong);
   --bke-ring: var(--ds-focus-ring);
-  --bke-shadow: var(--ds-shadow-float);
+  --bke-shadow: var(--ds-shadow-xs);
 }
 
-/* Two floating cards on the dimmed backdrop, separated by a gap.
-   The wrapper is just a layout container — no border or background. */
-.bk-editor {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 16px;
-  width: 92vw;
-  max-width: 1600px;
-  height: 90vh;
-  font-family: inherit;
-  animation: bk-editor-rise 220ms cubic-bezier(0.22, 1, 0.36, 1);
+/* The preview sits at the top of the column, above the controls, and is
+   capped so a tall artifact can never push every control below the fold.
+   `aspect-ratio` keeps it honest at the panel's width. */
+.bk-editor-preview-slot {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: var(--ds-space-4);
 }
-@keyframes bk-editor-rise {
-  from { opacity: 0; transform: translateY(8px) scale(0.99); }
-  to   { opacity: 1; transform: none; }
+.bk-editor-preview-slot > .bk-editor-preview-card {
+  aspect-ratio: 16 / 10;
+  max-height: 44vh;
+}
+.bk-editor-preview-slot > .bk-editor-preview-card--icon,
+.bk-editor-preview-slot > .bk-editor-preview-card--color {
+  aspect-ratio: 4 / 3;
+}
+.bk-editor-preview-slot > .bk-editor-preview-card--font {
+  aspect-ratio: auto;
+  max-height: 40vh;
+  overflow: auto;
 }
 
 /* ── Left card: preview ──
@@ -529,23 +546,12 @@
 .bk-editor-icon-weight.is-selected .bk-editor-icon-weight-label {
   color: #111113;
 }
-.bk-editor-preview-frame {
-  width: 100%;
-  max-width: 720px;
-  display: block;
-}
-/* Host owns the visible border-radius + drop-shadow + aspect ratio
-   (set inline by ScalingStage from the per-template aspectFor map).
-   The inner stage scales the renderer up from its native ~360px
-   canonical width so absolute pixel sizes (text-[4.5px], etc.) read
-   correctly at any preview size. */
-.bk-preview-host {
-  position: relative;
-  width: 100%;
-  overflow: hidden;
-  border-radius: 12px;
-  box-shadow: 0 18px 48px -16px rgba(15, 18, 22, 0.35);
-}
+/* `.bk-editor-preview-frame` / `.bk-preview-host` / `.bk-preview-stage`
+   (and the font-override / hide-logo host attributes) moved to
+   `src/shared/brand/ScalingStage.css` on 2026-08-20 — ScalingStage is a
+   shared component with consumers outside Brand Kit (the Design editor's
+   template-instance canvas), and this stylesheet only reaches Brand Kit
+   pages. See that file's header for the full story. */
 /* Offscreen mount used by templateSnapshot.tsx to rasterize a template
    for download. Mirrors the drilldown tile contract: the renderer's
    root fills the host. Kept in-flow (fixed, offscreen-left) so fonts
@@ -562,92 +568,24 @@
   width: 100%;
   height: 100%;
 }
-.bk-preview-stage {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform-origin: top left;
+/* Page bodies, not cards. The composed views (Social System,
+   Presentation System) size themselves to a column and end where their
+   content ends, so the host must not impose a height on them — a
+   `height: 100%` child of an auto-height host is a child of nothing. */
+.bk-snapshot-host--auto {
+  height: auto;
 }
-.bk-preview-stage > * {
-  width: 100%;
-  height: 100%;
+.bk-snapshot-host--auto > * {
+  height: auto;
 }
-/* Font override — wins over Tailwind utilities (font-mono / font-serif)
-   that individual designs apply, so swapping the typography pick is
-   truly global across the rendered preview. */
-.bk-preview-host[data-font-override],
-.bk-preview-host[data-font-override] * {
-  font-family: var(--bk-preview-font) !important;
-}
-/* Show Logo toggle — BrandLogo renders itself as <img>, so hiding
-   <img> covers the common case without per-renderer changes.
-   `visibility: hidden` keeps the layout box, so designs that
-   reserve space for the logo don't reflow. */
-.bk-preview-host[data-hide-logo] img {
-  visibility: hidden;
-}
-.bk-editor-eyebrow {
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--bke-text-secondary);
-}
-.bk-editor-title {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  margin: 0;
-  color: var(--bke-text);
-}
-
 /* ── Right card: edit rail ── */
-.bk-editor-rail-card {
-  background: var(--bke-surface);
-  border: 1px solid var(--bke-border);
-  border-radius: 18px;
-  box-shadow: var(--bke-shadow);
-  display: grid;
-  grid-template-rows: auto 1fr auto;
-  min-height: 0;
-  overflow: hidden;
-}
-.bk-editor-rail-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 16px 16px 14px;
-  border-bottom: 1px solid var(--bke-border);
-}
-.bk-editor-rail-titles {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.bk-editor-close {
-  width: 32px;
-  height: 32px;
-  display: grid;
-  place-items: center;
-  background: transparent;
-  border: 1px solid var(--bke-border);
-  border-radius: 10px;
-  color: var(--bke-text);
-  cursor: pointer;
-  transition: background 160ms ease, border-color 160ms ease;
-}
-.bk-editor-close:hover {
-  background: var(--bke-surface-2);
-  border-color: var(--bke-border-strong);
-}
+/* The dock's `.bk-dock-body` is the scroller and owns the padding; this
+   is only the stack of control groups inside it. */
 .bk-editor-rail-body {
-  padding: 14px 14px 14px;
-  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  min-height: 0;
+  gap: var(--ds-space-4);
+  min-width: 0;
 }
 
 .bk-editor-group { display: flex; flex-direction: column; gap: 8px; }
@@ -708,25 +646,6 @@
   color: var(--bke-text-secondary);
   letter-spacing: -0.005em;
 }
-.bk-editor-field-input {
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--bke-border);
-  background: var(--bke-surface);
-  color: var(--bke-text);
-  font: inherit;
-  font-size: 13px;
-  letter-spacing: -0.005em;
-  transition: border-color 140ms var(--ds-ease), box-shadow 140ms var(--ds-ease);
-}
-.bk-editor-field-input:focus {
-  outline: none;
-  border-color: var(--bke-border-strong);
-  box-shadow: 0 0 0 3px var(--bke-ring, rgba(0, 0, 0, 0.06));
-}
-.bk-editor-field-input::placeholder { color: var(--bke-text-tertiary, var(--bke-text-secondary)); opacity: 0.6; }
-
 /* Show Logo toggle (lives in Logos group header) */
 .bk-editor-toggle {
   display: inline-flex;
@@ -891,152 +810,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.bk-editor-rail-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  /* Tighter side padding: four DS buttons (Reset · Cancel · Download ·
-     Save) need the full 320px rail width. */
-  padding: 12px 10px;
-  border-top: 1px solid var(--bke-border);
-  background: var(--bke-surface);
-}
-.bk-editor-rail-footer .ds-btn--sm {
-  padding-left: 12px;
-  padding-right: 12px;
-}
-
-/* ──────────────────────────────────────────────────────────────────
-   Variants modal — opens between the kit grid and the card editor.
-   Same backdrop tokens as the editor; single full-width card with a
-   horizontal rail of variant tiles. Click a tile to open the editor.
-   ────────────────────────────────────────────────────────────────── */
-.bk-variants-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: grid;
-  place-items: center;
-  background: rgba(15, 17, 22, 0.55);
-  backdrop-filter: blur(8px) saturate(140%);
-  -webkit-backdrop-filter: blur(8px) saturate(140%);
-  animation: bk-editor-fade 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.bk-variants-backdrop[data-theme="light"] {
-  --bke-surface: #ffffff;
-  --bke-surface-2: #f7f7f5;
-  --bke-text: #111113;
-  --bke-text-secondary: #6b6b6f;
-  --bke-border: rgba(17, 17, 20, 0.08);
-  --bke-border-strong: rgba(17, 17, 20, 0.18);
-  --bke-shadow: 0 30px 60px -20px rgba(15, 17, 22, 0.45);
-}
-.bk-variants-backdrop[data-theme="dark"] {
-  --bke-surface: #131418;
-  --bke-surface-2: #1b1c21;
-  --bke-text: #f1f0ec;
-  --bke-text-secondary: #a8a8ad;
-  --bke-border: rgba(255, 255, 255, 0.08);
-  --bke-border-strong: rgba(255, 255, 255, 0.18);
-  --bke-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.7);
-}
-
-.bk-variants {
-  display: flex;
-  flex-direction: column;
-  width: 92vw;
-  max-width: 1600px;
-  height: 90vh;
-  background: var(--bke-surface);
-  border: 1px solid var(--bke-border);
-  border-radius: 18px;
-  box-shadow: var(--bke-shadow);
-  overflow: hidden;
-  font-family: inherit;
-  animation: bk-editor-rise 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.bk-variants-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  padding: 22px 26px 18px;
-  border-bottom: 1px solid var(--bke-border);
-  flex: 0 0 auto;
-}
-.bk-variants-titles {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.bk-variants-eyebrow {
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--bke-text-secondary);
-}
-.bk-variants-title {
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  margin: 0;
-  color: var(--bke-text);
-}
-.bk-variants-subtitle {
-  font-size: 12px;
-  color: var(--bke-text-secondary);
-  margin-top: 2px;
-}
-.bk-variants-close {
-  appearance: none;
-  background: transparent;
-  border: 1px solid var(--bke-border);
-  color: var(--bke-text);
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: background 120ms, border-color 120ms;
-  flex: 0 0 auto;
-}
-.bk-variants-close:hover {
-  background: var(--bke-surface-2);
-  border-color: var(--bke-border-strong);
-}
-
-/* Vertical grid scroller. Mirrors the outer .bk-grid sizing so each
-   variant tile reads as the same kind of artifact as the cards on the
-   page behind the modal — same minimum width, same aspect ratio, same
-   gap. Scrolls vertically when there are more variants than fit. */
-.bk-variants-scroller {
-  flex: 1 1 auto;
-  /* min-height: 0 is required on a flex child that has its own
-     overflow — without it the child takes its content size and the
-     overflow never activates, which is what was crushing the tiles
-     into thin slivers. */
-  min-height: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  grid-auto-rows: max-content;
-  row-gap: 20px;
-  column-gap: 20px;
-  padding: 24px 26px 28px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: thin;
-}
-.bk-variants-scroller::-webkit-scrollbar {
-  width: 10px;
-}
-.bk-variants-scroller::-webkit-scrollbar-thumb {
-  background: var(--bke-border-strong);
-  border-radius: 8px;
-}
-
 /* Variant card — wraps the cover tile + label so each unit mirrors
    the .bk-card structure on the page behind it (column flex, 10px
    between cover and label). No `content-visibility: auto` here:
@@ -1099,6 +872,18 @@
   box-shadow: var(--ds-shadow-md);
   border-color: var(--ds-border-strong);
 }
+/* A tile that is not a control. The Photos empty tile is a STATEMENT —
+   there is nothing behind it to open — so it must not offer a pointer or
+   lift under the cursor. Two rules, because the drilldown also raises a
+   tile from its CARD (`.bk-variant-card:hover`). */
+.bk-variant-tile--static,
+.bk-variant-tile--static:hover,
+[data-workspace] .bk-variant-card:hover .bk-variant-tile--static,
+[data-workspace] .bk-variant-card:focus-within .bk-variant-tile--static {
+  cursor: default;
+  box-shadow: var(--ds-shadow-xs);
+  border-color: var(--ds-border);
+}
 .bk-variant-tile:focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px var(--ds-focus-ring), var(--ds-shadow-xs);
@@ -1130,6 +915,40 @@
 .bk-variant-tile-render > * {
   width: 100%;
   height: 100%;
+}
+
+/*
+  THE TILE DECLARES A LEGIBLE MINIMUM FOR TYPE.
+
+  Renderers are authored against a 260px stage and the tile draws them at
+  ~347px with no scaling, so the smallest roles paint at their authored pixel
+  size: QA measured 3.0px on an Envelope's "Postage", 3.4px on a deck footer
+  and 3.9px on a Letterhead's date (Q19). Choosing between three variants is
+  the tile's only job, and it cannot be done on type nobody can see.
+
+  `--bk-type-floor` is read by `renderers/typeFloor.ts` `typePx()`, which
+  every renderer's font size now passes through as `max(floor, authored)`.
+  Only this surface sets it: the offscreen export host, the card covers and
+  the editor preview leave it unset, `max()` falls back to `0px`, and every
+  exported pixel is exactly what it was.
+*/
+.bk-variant-tile-render {
+  --bk-type-floor: 7px;
+}
+
+/*
+  The same floor for the type that is sized by a Tailwind class rather than a
+  style object. `BrandGuidesExtended` alone carries 71 `text-[3.5px]` — the
+  guide pages are dense by design and they are unreadable at tile size for
+  exactly the same reason. Written as an override on the class inside the tile
+  rather than rewritten in the markup, so the CLASS still means 3.5px
+  everywhere else, and the export (which has no `.bk-variant-tile-render`
+  above it) is untouched. Kept in step with `--bk-type-floor` by
+  `renderers/__tests__/tileTypeFloor.browser.test.tsx`, which measures the
+  rendered tiles rather than trusting this list.
+*/
+.bk-variant-tile-render :is(.text-\[3px\], .text-\[3\.5px\], .text-\[4px\], .text-\[5px\], .text-\[6px\]) {
+  font-size: 7px;
 }
 .bk-variant-tile-index {
   position: absolute;
@@ -1384,10 +1203,25 @@
   position: relative;
   top: -3px;
 }
+/* The wall of designs.
+ *
+ * `auto-fill` with a per-family floor, never a fixed column count: the
+ * count is a CONSEQUENCE of how wide the material has to be, and the same
+ * three columns that suit a letterhead give a 48px icon a 335px cell.
+ * `--bk-tile-min` is set inline from `tileMinWidth()`; the 260px fallback
+ * is the old value, so a grid rendered without it is unchanged. */
 [data-workspace] .bk-drilldown-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--bk-tile-min, 260px), 1fr));
   gap: 20px;
+}
+/* Small material sits closer together — 20px between two 140px icon tiles
+   reads as a scattering rather than a set. */
+[data-workspace] .bk-drilldown-grid[data-density='glyph'] {
+  gap: 14px;
+}
+[data-workspace] .bk-drilldown-grid[data-density='swatch'] {
+  gap: 16px;
 }
 
 /* ============================================================
@@ -1755,120 +1589,6 @@
   font-size: 13px;
   color: #666;
   text-align: center;
-}
-
-/* ============================================================
- * Business-card picker modal — browse-and-add for variants the
- * curated showcase doesn't include yet.
- * ============================================================ */
-.bk-card-picker-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  background: var(--ds-scrim);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
-.bk-card-picker {
-  width: min(1080px, 100%);
-  max-height: min(720px, 90vh);
-  background: var(--ds-surface);
-  border-radius: 18px;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.25);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.bk-card-picker-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 22px 14px;
-  border-bottom: 1px solid var(--ds-border);
-}
-.bk-card-picker-title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--ds-text);
-}
-.bk-card-picker-close {
-  width: 32px;
-  height: 32px;
-  border-radius: 999px;
-  border: 1px solid var(--ds-border);
-  background: var(--ds-surface);
-  color: var(--ds-text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-.bk-card-picker-close:hover {
-  background: var(--ds-surface-hover);
-  color: var(--ds-text);
-}
-.bk-card-picker-grid {
-  flex: 1;
-  overflow-y: auto;
-  padding: 18px 22px 22px;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 18px;
-}
-.bk-card-picker-empty {
-  grid-column: 1 / -1;
-  text-align: center;
-  color: var(--ds-text-muted);
-  font-size: 13px;
-  padding: 64px 0;
-}
-.bk-card-picker-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-  text-align: left;
-  color: var(--ds-text);
-}
-.bk-card-picker-tile {
-  /* `position: relative` is load-bearing — many business-card
-     renderers use `position: absolute` children without a positioned
-     wrapper of their own, so without this they'd escape the tile and
-     paint at viewport coords (showing as a giant brand initial
-     flickering behind the picker grid). */
-  position: relative;
-  display: block;
-  /* aspect-ratio is set inline by the modal so cards (1.6) and
-     letterheads (1/1.414) can both render at their natural shape. */
-  border-radius: 12px;
-  overflow: hidden;
-  background: var(--ds-surface-subtle);
-  border: 1px solid var(--ds-border);
-  transition: transform 140ms ease, border-color 140ms ease;
-}
-.bk-card-picker-tile > * {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-.bk-card-picker-cell:hover .bk-card-picker-tile {
-  transform: translateY(-2px);
-  border-color: var(--ds-border-strong);
-}
-.bk-card-picker-cell-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ds-text-secondary);
 }
 
 /* ============================================================
@@ -2276,7 +1996,20 @@
   filter: brightness(0.92);
 }
 
-/* ── Review overlay (portaled — bke tokens, mirrored data-theme) ── */
+/* ── Review overlay (portaled — bke tokens, mirrored data-theme) ──
+   Belongs to the lifecycle page at /b/:slug/brand-kit-next, which is a
+   different surface from the kit this file mostly styles; it is still a
+   real overlay. The keyframes below were named `bk-editor-*` back when
+   the card editor was one too. */
+@keyframes bk-overlay-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes bk-overlay-rise {
+  from { opacity: 0; transform: translateY(8px) scale(0.99); }
+  to   { opacity: 1; transform: none; }
+}
+
 .bk-review-backdrop {
   position: fixed;
   inset: 0;
@@ -2286,7 +2019,7 @@
   background: rgba(15, 17, 22, 0.55);
   backdrop-filter: blur(8px) saturate(140%);
   -webkit-backdrop-filter: blur(8px) saturate(140%);
-  animation: bk-editor-fade 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: bk-overlay-fade 160ms var(--ds-ease);
 }
 .bk-review-backdrop[data-theme="light"] {
   --bke-surface: #ffffff;
@@ -2316,7 +2049,7 @@
   background: var(--bke-surface);
   box-shadow: var(--bke-shadow);
   color: var(--bke-text);
-  animation: bk-editor-rise 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: bk-overlay-rise var(--ds-duration-panel) var(--ds-ease);
   overflow: hidden;
 }
 .bk-review-head {
@@ -2967,298 +2700,459 @@
   color: var(--ds-text-muted);
 }
 
-/* ============================================================
- * Quick Edit — the artifact as the editing surface, and a panel
- * that depends on what you are editing.
- *
- * These rules are DELIBERATELY UNSCOPED. The editor portals to
- * document.body, so it renders outside `[data-workspace]` and a
- * scoped selector would never match it — the same trap the Radix
- * popovers hit, reached from the other direction. The rest of
- * `.bk-editor-*` in this file is unscoped for exactly this reason.
- *
- * Two halves:
- *   .bk-bind-*  regions ON the artifact. These sit inside a
- *               transform-scaled stage rendering at a 260px base,
- *               so everything here is in relative units — a fixed
- *               px outline would be scaled with the artwork and
- *               read as a hairline on one deliverable and a slab
- *               on another.
- *   .bk-qe-*    the contextual panel.
- * ============================================================ */
+/* Export kit dialog — the picker of catalog entries + the estimate. */
+.bk-export-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  /* No nested scroll region. The list used to cap itself at 420px and
+     scroll inside the modal, so at a 900px viewport the last group's row
+     was cut off with nothing to say more was below. `DsModal` already
+     scrolls its whole body (`max-height: calc(100vh - 48px)`), which is the
+     one scrollbar a dialog should have. */
+}
+.bk-export-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ds-border);
+}
+.bk-export-group-count {
+  font-size: 11px;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+.bk-export-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 6px 16px;
+  padding-top: 10px;
+}
+.bk-export-item {
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+}
+.bk-export-estimate {
+  margin: 16px 0 0;
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
 
-/* ─── Bound regions on the artifact ────────────────────────── */
-.bk-bind {
-  /* Not inline: an inline box cannot be clipped, and clipping is how
-     a long value is stopped from running through its neighbour. */
-  display: inline-block;
+/* The depth choice above the picker list. */
+.bk-export-depth {
+  display: flex;
+  justify-content: flex-start;
+  margin: 0 0 16px;
+}
+
+/* ─── Download menu ───────────────────────────────────────────────
+   Layout only; the menu and its items are DsMenu / DsMenuItem. */
+.bk-dl-menu {
+  z-index: 60;
+}
+.bk-dl-menu .ds-menu-item {
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 200px;
+}
+.bk-dl-chip {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+.bk-dl-custom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 16px;
+}
+.bk-dl-custom > :last-child {
+  grid-column: 1 / -1;
+}
+.bk-card-cover {
+  position: relative;
+}
+
+/* ─── Card covers ─────────────────────────────────────────────────
+   `CardCover` paints the customer's OWN artwork into `.bk-card-cover`.
+   It shipped with no stylesheet at all, and every one of its failures
+   followed from that:
+
+     • the art was a STATIC block in flow, so it sized to its content —
+       a palette of `flexGrow` spans with no flex parent collapsed to
+       0px (an empty Colors card), a 260×368 letterhead stage overflowed
+       a 209px box, and the type/icon rows were 24px slivers;
+     • being in flow it also sat in the same stacking context as the
+       hover actions with nothing above it, so `elementFromPoint` at the
+       ⬇ button answered `DIV.bk-cover-art` and Playwright refused the
+       click with "subtree intercepts pointer events".
+
+   Two rules fix the class of bug rather than the instances: the art is
+   an ABSOLUTE FILL (it can never change the card's size, and can never
+   overflow it), and the art is a PICTURE — `pointer-events: none`, so
+   every control on a card is above it and nothing it contains can eat a
+   click. The controls opt back in explicitly.
+   ────────────────────────────────────────────────────────────────── */
+
+[data-workspace] .bk-card-cover-art {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Above the art, and above the DownloadMenu's own stacking. */
+[data-workspace] .bk-card-actions {
+  z-index: 3;
+}
+[data-workspace] .bk-card-cover .bk-dl-menu {
+  z-index: 4;
+}
+
+/* A renderer laid out at its canonical 260px and scaled to fit. The
+   host is the measured box, so it must BE the cover box — measuring a
+   content-sized host is what produced a scale of 1 on a 368px-tall
+   letterhead. */
+[data-workspace] .bk-cover-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--ds-surface-subtle);
+}
+/* Pinned to the stage's centre and pulled back by half of itself, so the
+   scale happens around a point that is really the middle. Layout
+   alignment cannot do this here — see the comment in `ScaledArtwork`. */
+[data-workspace] .bk-cover-stage-inner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-origin: center center;
+}
+
+/* Every composed brand-asset cover fills the card. */
+[data-workspace] .bk-cover-art {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+/* Logo / identity — the mark, whole, never cropped or stretched.
+   A percentage cap on both axes because an SVG with no intrinsic size
+   resolves `width: auto` to the CSS default, not to the drawing
+   (CLAUDE.md, the dashboard band). */
+[data-workspace] .bk-cover-logo {
+  max-width: 62%;
+  max-height: 58%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+[data-workspace] .bk-cover-logo-svg {
+  display: block;
+  width: 62%;
+  max-height: 58%;
+}
+[data-workspace] .bk-cover-logo-svg svg {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+[data-workspace] .bk-cover-initial {
+  font-size: 64px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+/* Palette — the swatches ARE the cover, in proportion. */
+[data-workspace] .bk-cover-art--palette {
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+}
+[data-workspace] .bk-cover-swatch {
+  display: block;
+  flex-basis: 0;
+  min-width: 0;
+  align-self: stretch;
+}
+
+/* Typography — the specimen, then the pairing under it. They used to
+   run together ("AaInterDM Sans") because neither the column nor the
+   gap existed. */
+[data-workspace] .bk-cover-art--type {
+  flex-direction: column;
+  gap: 10px;
+  padding: var(--ds-space-4);
+  text-align: center;
+}
+[data-workspace] .bk-cover-aa {
+  font-size: 58px;
+  line-height: 0.9;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+[data-workspace] .bk-cover-type-names {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   max-width: 100%;
-  vertical-align: bottom;
-  border-radius: 0.15em;
-  /* Outlines rather than borders — a border is in flow and would
-     shift the design by its own width the moment editing began. */
-  outline: 0.08em solid transparent;
-  outline-offset: 0.08em;
-  transition: outline-color 140ms var(--ds-ease), background 140ms var(--ds-ease);
+  font-size: 11.5px;
+  line-height: 1.4;
+  opacity: 0.72;
 }
-/* Drawn in `currentColor`, NOT a chrome token.
- *
- * A bound region sits on the customer's artwork, which can be any
- * colour — a charcoal ring is invisible on a black invoice and a white
- * one is invisible on a letterhead. `currentColor` is the design's own
- * text colour, which by construction contrasts with what it sits on,
- * because otherwise the text itself would be unreadable. So the
- * affordance inherits the contrast the design already guarantees, and
- * the three states are told apart by WEIGHT and DASH rather than hue. */
-.bk-editor-preview-frame .bk-bind {
-  cursor: text;
+/* A middle dot between the two families, so "Inter" and "DM Sans" read
+   as a PAIRING rather than one impossible typeface name. */
+[data-workspace] .bk-cover-type-name + .bk-cover-type-name::before {
+  content: '·';
+  margin-right: 8px;
+  opacity: 0.6;
 }
-.bk-editor-preview-frame .bk-bind:hover {
-  outline-style: dashed;
-  outline-color: color-mix(in srgb, currentColor 45%, transparent);
-}
-.bk-editor-preview-frame .bk-bind[data-bind-selected] {
-  outline-color: color-mix(in srgb, currentColor 75%, transparent);
-  background: color-mix(in srgb, currentColor 12%, transparent);
-}
-.bk-editor-preview-frame .bk-bind[data-bind-editing] {
-  outline-style: solid;
-  outline-width: 0.12em;
-  outline-color: currentColor;
-  background: color-mix(in srgb, currentColor 8%, transparent);
-}
-.bk-editor-preview-frame .bk-bind:focus-visible {
-  outline-color: currentColor;
-}
-
-/* Fit behaviours. One line that cannot push a neighbour is the
-   default, because that push is exactly what the old string-
-   substitution editor did to an invoice. */
-.bk-bind--clamp {
+[data-workspace] .bk-cover-type-name {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.bk-bind--shrink {
-  white-space: nowrap;
-  /* --bk-bind-fit is measured against the parent by useFitToParent. */
-  font-size: calc(1em * var(--bk-bind-fit, 1));
+
+/* Icons — six glyphs at a size a person can recognise. */
+[data-workspace] .bk-cover-art--icons {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  gap: 18px 26px;
+  place-content: center;
 }
-.bk-bind--wrap {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+[data-workspace] .bk-cover-icon {
+  font-size: 26px;
+  line-height: 1;
+  display: block;
 }
 
-/* ─── The contextual panel ─────────────────────────────────── */
-.bk-qe-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
+[data-workspace] .bk-cover-art--photo {
+  /* A photograph can be a near-white texture; give it the kit's own
+     surface underneath so it reads as a card rather than a hole. */
+  background-color: var(--ds-surface-subtle);
 }
-.bk-qe-group {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.bk-qe-group-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-.bk-qe-group-titles {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.bk-qe-group-title {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ds-text);
-}
-.bk-qe-group-hint {
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--ds-text-muted);
-}
-.bk-qe-group-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.bk-qe-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-/* The panel's answer to the artifact's selection ring: the control for
-   whatever was clicked is findable without reading every label.
- *
- * The ring belongs to the CONTROL, not to the <label> that wraps it.
- * On the wrapper it drew a second box around the field's name as well,
- * so a selected field read as a box inside a box with the caption
- * caught between them.
- *
- * `:not(:focus)` because focus is the browser's own affordance and says
- * everything already — two rings stacked on one box is noise, and the
- * descendant selector would otherwise out-specify the focus rule. */
-.bk-qe-field.is-selected .bk-qe-input:not(:focus) {
-  border-color: var(--ds-accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ds-accent) 45%, transparent);
-}
-.bk-qe-field-label {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--ds-text-muted);
-}
-.bk-qe-field-suffix {
-  font-size: 10px;
-  color: var(--ds-text-placeholder);
-}
-.bk-qe-input {
+/* An <img>, not a background: only an element can report that its source
+   failed, and a 404 painted as a blank white card is the defect this
+   replaced. */
+[data-workspace] .bk-cover-photo {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  font: inherit;
-  font-size: 12px;
-  color: var(--ds-text);
-  background: var(--ds-bg);
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-control);
-  padding: 7px 9px;
-  transition: border-color 140ms var(--ds-ease), box-shadow 140ms var(--ds-ease);
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
-.bk-qe-input:hover {
+
+/* Strategy — one line of what the brand says it is. It CANNOT run past
+   the band: a cover is a glance, and an unclamped paragraph painted
+   over the card's own edge. */
+[data-workspace] .bk-cover-art--strategy {
+  padding: 18px 20px;
+}
+[data-workspace] .bk-cover-quote {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+/* An honest empty — the brand's own quiet surface, and what is missing. */
+[data-workspace] .bk-cover-art--empty {
+  border: 1px dashed currentColor;
+  border-radius: 13px;
+}
+[data-workspace] .bk-cover-empty-note {
+  font-size: 12px;
+  letter-spacing: -0.005em;
+}
+
+/* ─── Variant tile actions ────────────────────────────────────────
+   What you can do to ONE design, from the design itself. Before this a
+   tile was a single click into the editor plus a two-item right-click
+   menu on the few families wired to Design; downloading the design you
+   were actually looking at went through the CARD, which acted on its
+   FIRST variant instead (`.audit/OURS.md` D53).
+
+   The cluster is a SIBLING of the tile, inside `.bk-variant-card`. The
+   tile is a `<button>` — a button inside a button is not a button — and
+   it clips its own overflow, so a menu mounted inside it could never
+   escape. Hover therefore belongs to the CARD, so reaching for an action
+   raises the tile too and the two read as one thing (the same rule the
+   dashboard's card menu keeps).
+   ────────────────────────────────────────────────────────────────── */
+
+[data-workspace] .bk-variant-card {
+  position: relative;
+}
+[data-workspace] .bk-variant-card:hover .bk-variant-tile,
+[data-workspace] .bk-variant-card:focus-within .bk-variant-tile {
+  box-shadow: var(--ds-shadow-md);
   border-color: var(--ds-border-strong);
 }
-.bk-qe-input:focus {
-  outline: none;
-  border-color: var(--ds-focus-border);
-  box-shadow: 0 0 0 3px var(--ds-focus-ring);
-}
-.bk-qe-input--area {
-  resize: vertical;
-  min-height: 68px;
-  line-height: 1.5;
-}
 
-/* ─── Line items ───────────────────────────────────────────── */
-.bk-qe-list {
+[data-workspace] .bk-tile-actions {
+  position: absolute;
+  top: 10px;
+  right: 10px;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  z-index: 3;
+  opacity: 0;
+  transform: translateY(-2px);
+  pointer-events: none;
+  transition:
+    opacity 180ms var(--ds-ease),
+    transform 180ms var(--ds-ease);
 }
-.bk-qe-item {
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-control);
-  background: var(--ds-surface-subtle);
-  padding: 9px 10px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+/* Focus-within as well as hover: the actions have to be reachable with
+   Tab, and a control you can focus but cannot see is worse than none. */
+/* THE CARD WITH THE OPEN MENU PAINTS ABOVE ITS NEIGHBOURS.
+   Every variant card carries `will-change: opacity` for the drilldown's
+   wave reveal, and `will-change` on opacity CREATES A STACKING CONTEXT —
+   so `.bk-tile-actions`' own `z-index: 3` only orders it INSIDE its card,
+   and the next tile in the grid, plain and later in the DOM, paints over
+   the menu that overhangs it. Measured on the Colours wall: every row of
+   an open tile menu answered `elementFromPoint` with a neighbouring
+   tile's label, so not one of the five could be clicked. The tiles that
+   happened to work were the ones with no later sibling underneath.
+   Ordering the card itself is the fix; nothing here changes while no
+   menu is open. */
+[data-workspace] .bk-variant-card:hover,
+[data-workspace] .bk-variant-card:focus-within {
+  z-index: 4;
 }
-.bk-qe-item.is-selected {
-  border-color: var(--ds-accent);
+[data-workspace] .bk-variant-card:hover .bk-tile-actions,
+[data-workspace] .bk-variant-card:focus-within .bk-tile-actions,
+[data-workspace] .bk-tile-actions:focus-within {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
 }
-.bk-qe-item-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.bk-qe-item-index {
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  color: var(--ds-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.bk-qe-item-actions {
-  display: flex;
-  gap: 2px;
-}
-.bk-qe-icon-btn {
+[data-workspace] .bk-tile-action {
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  border: none;
-  background: transparent;
-  color: var(--ds-text-muted);
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(17, 17, 20, 0.72);
+  color: #fff;
+  font-family: inherit;
   cursor: pointer;
-  transition: background 140ms var(--ds-ease), color 140ms var(--ds-ease);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: background 180ms var(--ds-ease);
 }
-.bk-qe-icon-btn:hover:not(:disabled) {
-  background: var(--ds-surface-hover);
-  color: var(--ds-text);
+[data-workspace] .bk-tile-action:hover {
+  background: rgba(17, 17, 20, 0.92);
 }
-.bk-qe-icon-btn:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-.bk-qe-icon-btn:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--ds-focus-ring);
-}
-/* Description takes the room; qty and price take what they need. */
-.bk-qe-item-fields {
-  display: grid;
-  grid-template-columns: 1fr 54px 84px;
-  gap: 8px;
-  align-items: end;
-}
-.bk-qe-add {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 8px;
-  font-size: 12px;
-  color: var(--ds-text);
-  background: transparent;
-  border: 1px dashed var(--ds-dash-strong);
-  border-radius: var(--ds-radius-control);
-  cursor: pointer;
-  transition: background 140ms var(--ds-ease), border-color 140ms var(--ds-ease);
-}
-.bk-qe-add:hover {
-  background: var(--ds-surface-hover);
-  border-color: var(--ds-border-strong);
-}
-.bk-qe-add:focus-visible {
+[data-workspace] .bk-tile-action:focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px var(--ds-focus-ring);
 }
-
-/* ─── Totals ───────────────────────────────────────────────── */
-/* Read-only by design: a total you can type into is a total that can
-   disagree with its own line items. */
-.bk-qe-totals {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 12px 14px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-card);
-  background: var(--ds-surface);
+/* Both menus hang off the cluster, which is why it is the positioning
+   context. `DownloadMenu` is given its own anchor offsets in JS. */
+[data-workspace] .bk-tile-actions {
+  /* `position: absolute` above already establishes it — restated here so
+     the menu rules below cannot be read as depending on an ancestor. */
+  isolation: isolate;
 }
-.bk-qe-total-row {
+[data-workspace] .bk-tile-menu {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  z-index: 60;
+}
+
+/* ─── Drilldown filter row ────────────────────────────────────────
+   A library you can only scroll is a pile. The chips are the curation's
+   own tags, so a chip can only offer a word a designer really filed a
+   design under.
+   ────────────────────────────────────────────────────────────────── */
+
+[data-workspace] .bk-drilldown-filter {
   display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 12px;
-  color: var(--ds-text-muted);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 8px;
+  margin: 0 0 20px;
+}
+/* Nothing to sift. The row keeps its place and its shape and says how
+   many designs there are — it never disappears, because a control that
+   comes and goes is one nobody learns is there. The controls carry the
+   DS's own disabled reading (`.ds-chip:disabled`, `.ds-input:disabled`);
+   this only stops the cursor lying about them. */
+[data-workspace] .bk-drilldown-filter.is-inert .bk-drilldown-search {
+  cursor: default;
+}
+[data-workspace] .bk-drilldown-search {
+  flex: 0 1 320px;
+  min-width: 200px;
+}
+[data-workspace] .bk-drilldown-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+[data-workspace] .bk-chip-count {
+  margin-left: 6px;
+  opacity: 0.55;
   font-variant-numeric: tabular-nums;
 }
-.bk-qe-total-row.is-grand {
-  margin-top: 4px;
-  padding-top: 7px;
-  border-top: 1px solid var(--ds-border);
+
+/* The drilldown header's Download menu anchors to its own button, which is
+   the only positioned box in the header's action cluster. */
+[data-workspace] .bk-drilldown-dl {
+  position: relative;
+  display: inline-flex;
+}
+
+/* A neutral is a step of the generated ladder, not a colour the brand chose,
+   so it is a second ROW with its own word — a margin inside a wrapping flex
+   row lands wherever the wrap happens to fall, which reads as an accident. */
+.bk-editor-swatch-group-label {
+  display: block;
+  margin: 8px 0 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ds-text-tertiary, var(--ds-text-secondary));
+}
+
+/* The running / finished export, pinned above the picker so a half-minute
+   wait never ends with the answer below the fold. */
+.bk-export-status {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--ds-radius-control);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-subtle);
+  color: var(--ds-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.bk-export-status[data-done] {
+  border-color: var(--ds-text);
   color: var(--ds-text);
-  font-weight: 500;
-  font-size: 13px;
+  font-weight: 600;
 }

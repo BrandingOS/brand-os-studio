@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -8,6 +9,7 @@ import {
   type CSSProperties,
 } from 'react';
 import { flushSync } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { WorkspaceShell } from '@/shared/layouts/WorkspaceShell';
 import { ArrowRight } from '@/features/setup/components/SetupIcons';
@@ -16,7 +18,23 @@ import { hexToName } from '@/features/setup/data/colorNames';
 import type { BrandColor, MockBrand } from '@/features/setup/data/mockBrand';
 import type { Brand } from '@/shared/types/brand';
 import type { BrandKitTemplate } from '@/features/brandkit/types';
+import { container as serviceContainer } from '@/core/container/ServiceContainer';
+import { SERVICE_KEYS } from '@/core';
+import type { IDesignStorage } from '@/core/types/services';
+import { createTemplateInstanceDocument } from '@/features/editor/renderers/template-instance/createDocument';
+import {
+  defaultContentFor,
+  contentKindForTemplateType,
+  type DeliverableContent,
+} from '@/features/brandkit/content';
+import { ensureMasterDesign, instanceFromMaster } from './kit/masterTemplates';
+import { ContextMenu, type ContextMenuState } from '@/features/setup/components/ContextMenu';
 import { renderCosmosTemplate as renderTemplateDesign } from './renderers';
+import { BrandAssetPhotoRenderer } from './renderers/BrandAssetsRenderers';
+import {
+  rendererBindsContent,
+  NO_CONTENT_BINDING_REASON,
+} from './renderers/contentBinding';
 import { type KitSectionKey } from './components/BrandKitSidebar';
 import { KitSidebar } from './components/KitSidebar';
 import { KitSection } from './components/KitSection';
@@ -35,8 +53,33 @@ import {
   BrandKitCardEditor,
   type EditorTarget,
 } from './components/BrandKitCardEditor';
+import { ExportKitDialog } from './components/ExportKitDialog';
+import { KitDockHost, KitDockProvider } from './components/KitDockPanel';
+import { DownloadMenu, type DownloadChoice } from './components/DownloadMenu';
+import {
+  downloadOptionsFor,
+  pngToJpg,
+  pngToPdf,
+  resizePng,
+  PRINT_PAGE_MM,
+  type DownloadOption,
+} from './data/exportFormats';
+import { entryUnavailableReason } from './data/exportAvailability';
 import { IconPickerModal } from './components/IconPickerModal';
-import { TemplatePickerModal } from './components/TemplatePickerModal';
+import { ColorsEditor } from './components/assets/ColorsEditor';
+import { TypographyEditor } from './components/assets/TypographyEditor';
+import { IconsEditor } from './components/assets/IconsEditor';
+import { LogosEditor } from './components/assets/LogosEditor';
+import { PhotosEditor } from './components/assets/PhotosEditor';
+import { StrategyEditor } from './components/assets/StrategyEditor';
+import { TileActions, type TileMenuAction } from './components/TileActions';
+import { useNearViewport } from './components/useNearViewport';
+import {
+  KitFilterRow,
+  KitFilterEmpty,
+  useKitFilter,
+} from './components/KitFilterRow';
+import { getDeliverable, type DeliverableDef } from './kit/registry';
 import { variantsForCard } from './data/legacy-mapping';
 import { suggestIconsForBrand } from './data/suggestIcons';
 import {
@@ -46,132 +89,33 @@ import {
   withIconWeight,
 } from './data/iconWeights';
 import { contrastRatio } from './data/recolorLogo';
-import {
-  buildAllColorsZip,
-  triggerBlobDownload,
-  type PaletteColor,
-} from './data/colorPaletteExport';
-import { downloadIconsBundle, type IconExportEntry } from './data/iconExport';
-import { downloadFontsBundle } from './data/fontExport';
+import { triggerBlobDownload } from './data/colorPaletteExport';
 import { contentForTemplate, loadBrandCustomizations } from './data/savedContent';
+import {
+  DEFAULT_FEATURED_IDS_BY_LABEL,
+  PICKER_LABELS,
+  aspectForLabel,
+  densityForLabel,
+  featuredTemplates,
+  tileMinWidth,
+} from './data/cardPresentation';
 import {
   cardCustomizationKey,
   loadCardCustomization,
   loadFeaturedVariants,
   saveCardCustomization,
   saveFeaturedVariants,
+  type SavedCardCustomization,
 } from './data/cardCustomizations';
+import { snapshotElementPng, snapshotTemplatePng } from './data/templateSnapshot';
+import { slugifyName } from './data/kitExport';
 import {
-  snapshotElementPng,
-  snapshotTemplatePng,
-  withOffscreenMounts,
-} from './data/templateSnapshot';
-import {
-  downloadAboutDoc,
-  downloadKitZip,
-  downloadLogosZip,
-  paletteOf,
-  slugifyName,
-} from './data/kitExport';
+  downloadEntry,
+  downloadEverything,
+  type KitExportFormats,
+} from './data/exportEverything';
+import { isCancelled } from './data/exportScheduler';
 
-/** Curated 3-tile defaults for cards that have a designed picker
- *  pattern. Anything not listed here falls back to the first 3
- *  templates returned by `variantsForCard` (in template order). The
- *  user-facing UX: each drilldown shows three featured tiles, plus a
- *  "+" button that opens the picker modal to browse the full library
- *  and append more tiles for the session. */
-const DEFAULT_FEATURED_IDS_BY_LABEL: Record<string, string[]> = {
-  'Business Card': [
-    'business-cards-ext-3',   // Brute Force
-    'business-cards-ext-4',   // Frosted Layer
-    'business-cards-ext-113', // Wave 2 · 95
-  ],
-  Letterhead: [
-    'letterhead-ext-6',  // Bottom Block
-    'letterhead-ext-69', // Wave 2 · 39
-    'letterhead-ext-73', // Wave 2 · 43
-  ],
-  Envelope: [
-    'envelope-ext-30',  // Subtle Lux
-    'envelope-ext-3',   // Top Flap
-    'envelope-ext-127', // Wave 2 · 97
-  ],
-  Invoice: [
-    'invoices-ext-4', // Brute Force
-    'invoices-ext-3', // Editorial Header
-    'invoices-ext-8', // Receipt Roll
-  ],
-};
-
-/** Set of card labels that get the "3 featured + picker" pattern.
- *  Brand-asset cards (Logos / Colors / Fonts / Icons / Photos / About)
- *  are intentionally excluded — they're driven by real Setup data,
- *  not template variants. */
-const PICKER_LABELS: ReadonlySet<string> = new Set<string>([
-  // Stationery
-  'Business Card',
-  'Letterhead',
-  'Envelope',
-  'Invoice',
-  // Social
-  'Profile',
-  'Cover',
-  'Post',
-  'Story',
-  // Web
-  'Favicon',
-  'Website',
-  'Email Signature',
-  'Landing Page',
-  // Brand Guides
-  'Logo Guide',
-  'Color Guide',
-  'Typography Guide',
-  'Voice Guide',
-  'Imagery Guide',
-  // Presentations
-  'Pitch Deck',
-  'Business Plan',
-  'Proposal',
-  'Case Studies',
-  // Animations
-  'Logo Reveal',
-  'Slide In',
-  'Fade',
-  'Rotate',
-]);
-
-/** Per-label width-over-height ratio for the picker modal tiles.
- *  Falls back to 1.6 (the common business-card / landscape default).
- *  Keep this aligned with each card's natural orientation so the
- *  picker grid reads at a glance. */
-const PICKER_ASPECT_BY_LABEL: Record<string, number> = {
-  'Business Card': 1.6,
-  Letterhead: 1 / 1.414,
-  Envelope: 1.6,
-  Invoice: 1 / 1.414,
-  Profile: 1,
-  Cover: 1.6,
-  Post: 1,
-  Story: 9 / 16,
-  Favicon: 1,
-  Website: 1.6,
-  'Email Signature': 1.6,
-  'Landing Page': 1.6,
-  'Logo Guide': 1 / 1.414,
-  'Color Guide': 1 / 1.414,
-  'Typography Guide': 1 / 1.414,
-  'Voice Guide': 1 / 1.414,
-  'Imagery Guide': 1 / 1.414,
-  'Pitch Deck': 1.6,
-  'Business Plan': 1.6,
-  Proposal: 1.6,
-  'Case Studies': 1.6,
-  'Logo Reveal': 1,
-  'Slide In': 1,
-  Fade: 1,
-  Rotate: 1,
-};
 // Rounded weight family from Flaticon UICONS — Regular drives the
 // picker grid + default class names; Thin/Bold/Solid let the editor
 // retint a single icon's weight without changing the underlying name.
@@ -211,6 +155,60 @@ const MAX_DELAY_MS = 500;
 /** ms-per-pixel speed for the radial wipe. */
 const WIPE_SPEED = 0.4;
 
+/**
+ * The brand-asset cards that own a dedicated editor, by STORAGE label.
+ *
+ * These five are not templates and never were — editing them means
+ * editing the brand, so they open their own panel instead of the generic
+ * Quick Edit. `Fonts` (not `Typography`) because the catalog renames the
+ * card and a rename must never cost anyone their editor.
+ */
+const ASSET_EDITOR_LABELS = new Set(['Logos', 'Colors', 'Fonts', 'Icons', 'Photos', 'About']);
+
+/**
+ * How often a running export may repaint its progress line.
+ *
+ * Six or seven updates a second is already faster than anyone reads, and it
+ * is three orders of magnitude below what JSZip's per-chunk callback offers.
+ */
+const PROGRESS_PAINT_MS = 150;
+
+/** A file size the way a person says one. */
+function readableBytes(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/**
+ * How much of the stage the sticky top bar would cover. Measured, not
+ * assumed: below 720px the bar wraps its tab strip onto a second row, so a
+ * constant would leave the drilldown's header under it.
+ */
+function topBarHeight(): number {
+  const bar = document.querySelector<HTMLElement>('.top-nav-wrap');
+  return bar ? Math.round(bar.getBoundingClientRect().height) : 80;
+}
+
+/**
+ * The document scroll position that puts the stage under the top bar.
+ *
+ * On a two-column viewport this is 0 (the board starts right below the
+ * chrome), which is exactly what the enter transition used to hard-code. In
+ * one column the sidebar sits above the board, so 0 means "look at the
+ * navigation" — and a card that opens something you cannot see has not
+ * visibly opened anything.
+ */
+function stageScrollTop(stage: HTMLElement | null): number {
+  if (!stage) return 0;
+  const top = stage.getBoundingClientRect().top + window.scrollY - topBarHeight();
+  // Anything within a hair of the top IS the top. Two columns leave the
+  // stage a few pixels below the bar, and scrolling by five pixels where
+  // the approved transition scrolled to zero is a visible jitter for no
+  // gain.
+  return top < 24 ? 0 : Math.round(top);
+}
+
 export function BrandKitCosmosPage({
   brand,
   sourceBrand,
@@ -224,6 +222,13 @@ export function BrandKitCosmosPage({
    *  cover for every tile. */
   sourceBrand?: Brand;
 }) {
+  const navigate = useNavigate();
+  // Defensive lookup — some test harnesses render this page without
+  // booting the DI container. `handleUseTemplate` treats a null service
+  // as "can't do this yet" rather than crashing the page.
+  const designStorage = serviceContainer.has(SERVICE_KEYS.DESIGN_STORAGE)
+    ? serviceContainer.get<IDesignStorage>(SERVICE_KEYS.DESIGN_STORAGE)
+    : null;
   // Which capabilities this viewer may see. Nothing here can be granted
   // from the address bar — see `catalog/useKitViewer`.
   const viewer = useKitViewer();
@@ -250,21 +255,28 @@ export function BrandKitCosmosPage({
         : null,
     [editorTarget, customizationBrandId],
   );
+  // Every Quick Edit this brand has saved, read once. The covers paint from
+  // it, so a card's face says what the user wrote — `savedRevision` is
+  // bumped on save because the store is localStorage, which nothing
+  // subscribes to.
+  const [savedRevision, setSavedRevision] = useState(0);
+  const savedContent = useMemo(
+    () => loadBrandCustomizations(customizationBrandId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [customizationBrandId, savedRevision],
+  );
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
-  // Which template-picker is open (by card label), or null when none.
-  // A single state replaces the per-label `*PickerOpen` flags.
-  const [pickerLabel, setPickerLabel] = useState<string | null>(null);
-  // Featured variant IDs per card label. Initialized from the curated
-  // defaults (Stationery only); other labels resolve at render time
-  // by taking the first 3 templates from the live drilldown target.
-  // Picker appends per-label; persists for the session only.
+  // Which design is each card's FACE, per label. Not a browsing
+  // decision any more — the drilldown shows the family's whole library
+  // — this is the cover the overview card paints and the design a
+  // card-level download ships. A tile's ⋯ → "Set as cover" writes it.
   const [featuredIdsByLabel, setFeaturedIdsByLabel] = useState<
     Record<string, string[]>
   >({ ...DEFAULT_FEATURED_IDS_BY_LABEL });
-  // Hydrate picker-added variants (persisted per brand + card label) so
-  // a "+"-added variant survives navigation and refresh. Saved lists
-  // win over the curated defaults for their label; brands without saves
-  // render the defaults unchanged.
+  // Hydrate the user's own covers (persisted per brand + card label) so
+  // a chosen cover survives navigation and refresh. Saved lists win over
+  // the curated defaults for their label; brands without saves render
+  // the defaults unchanged.
   useEffect(() => {
     const saved = loadFeaturedVariants(customizationBrandId);
     if (Object.keys(saved).length > 0) {
@@ -311,7 +323,7 @@ export function BrandKitCosmosPage({
     return suggestIconsForBrand(text, 50);
   }, [brand, sourceBrand]);
 
-  const effectiveBrand = useMemo<MockBrand>(() => {
+  const baseBrand = useMemo<MockBrand>(() => {
     let next = brand;
     if (iconsOverride) {
       next = { ...next, icons: iconsOverride };
@@ -330,6 +342,102 @@ export function BrandKitCosmosPage({
     }
     return next;
   }, [brand, iconsOverride, suggestedIcons, colorAddsOverride]);
+
+  /**
+   * Which brand-asset editor is open, addressed by the card's STORAGE
+   * label (`Fonts`, not `Typography`) so a renamed card still opens the
+   * right one. `null` when none is.
+   *
+   * The five editors existed, were tested, and had no caller: the Edit
+   * pencil on Logos / Colors / Typography / Icons / Photos opened the
+   * generic Quick Edit over a stock cover instead, so the only way to
+   * change a brand's palette from the kit was to leave the kit.
+   */
+  const [assetEditor, setAssetEditor] = useState<string | null>(null);
+  /**
+   * The element every editor docks into, once the shell has rendered it.
+   *
+   * State rather than a ref: the panels are mounted further down this
+   * component and have to render again once the host exists.
+   */
+  const [dockHost, setDockHost] = useState<HTMLElement | null>(null);
+  /**
+   * The card editor's UNSAVED draft, merged over the saved customizations
+   * so the card BEHIND the docked panel repaints as the user types.
+   *
+   * Keyed by template id, which is what every reader of `savedContent`
+   * looks it up by. Dropped when the panel closes: it is a preview of an
+   * edit, and an abandoned edit must not survive as one.
+   */
+  const [cardDraft, setCardDraft] = useState<
+    { id: string; record: SavedCardCustomization } | null
+  >(null);
+  /**
+   * The editor's live draft, shown by the kit BEHIND the open panel.
+   *
+   * It shadows `baseBrand` rather than replacing it: an editor writes for
+   * real through the Setup chain (`mockBrandToPatch` → `brandStore`), so
+   * once the panel closes the saved brand must be what paints. Keeping
+   * the draft would silently show an abandoned edit as the brand.
+   *
+   * The editors are fed `baseBrand`, never this — a preview that fed back
+   * into the editor's own seed would recompute the draft from the draft.
+   */
+  const [brandPreview, setBrandPreview] = useState<MockBrand | null>(null);
+  /**
+   * The drilldown tile the asset editor was opened FROM, when it was opened
+   * from one.
+   *
+   * A tile's ✎ used to hand the legacy card editor a brand-asset target it
+   * has no fields for, so the panel opened empty — a logo on a grey field
+   * with Cancel / Download / Save and nothing between (QA Q6). A brand asset
+   * has exactly one editor, and it is the one the CARD opens: the answer to
+   * "edit this logo" is the logo system, not a retouch of one tile's stock
+   * artwork. The tile is not thrown away, though — it says which variant the
+   * user was looking at, and the Logos panel opens on that row.
+   */
+  const [assetEditorVariant, setAssetEditorVariant] = useState<string | null>(null);
+  const closeAssetEditor = useCallback(() => {
+    setAssetEditor(null);
+    setAssetEditorVariant(null);
+    setBrandPreview(null);
+  }, []);
+  /**
+   * Close the card editor and drop its draft.
+   *
+   * Both halves, always: a draft left behind would keep showing an edit
+   * the user walked away from as if it had been saved.
+   */
+  const closeCardEditor = useCallback(() => {
+    setEditorTarget(null);
+    setCardDraft(null);
+  }, []);
+  /** The card editor's live draft, keyed by the template it belongs to. */
+  const handleCardDraft = useCallback(
+    (t: EditorTarget, record: SavedCardCustomization) => {
+      const id = t.template?.id;
+      if (!id) return;
+      setCardDraft({ id, record });
+    },
+    [],
+  );
+  /**
+   * What the kit PAINTS FROM — the saved customizations with the open
+   * editor's live draft laid over them. Nothing else reads `savedContent`
+   * directly, so a tile and the panel beside it cannot disagree.
+   */
+  const liveContent = useMemo(
+    () => (cardDraft ? { ...savedContent, [cardDraft.id]: cardDraft.record } : savedContent),
+    [savedContent, cardDraft],
+  );
+  /** True while any editor is docked — the shell grows a column for it. */
+  const dockOpen = editorTarget !== null || assetEditor !== null;
+  /** Open a brand asset's own editor, optionally on the variant that was clicked. */
+  const openAssetEditor = useCallback((label: string, templateId?: string) => {
+    setAssetEditor(label);
+    setAssetEditorVariant(templateId ?? null);
+  }, []);
+  const effectiveBrand = brandPreview ?? baseBrand;
 
   const handleAddColor = useCallback(
     (group: 'core' | 'accent', hex: string) => {
@@ -394,238 +502,528 @@ export function BrandKitCosmosPage({
     [brand.icons, suggestedIcons],
   );
 
-  // Real card downloads (KIT-03). Brand-asset cards route to their
-  // dedicated bundle builders; template cards rasterize their first
-  // featured variant offscreen and download the PNG.
-  // One colors export at a time — the bundle takes a moment even in
-  // vector form, and a second click used to silently queue a duplicate
-  // multi-minute job with zero feedback.
-  const colorsExportBusyRef = useRef(false);
-  const runColorsExport = useCallback(async (palette: PaletteColor[], brandName: string) => {
-    if (colorsExportBusyRef.current) {
-      toast('Colors export already running…', { id: 'bk-colors-export' });
-      return;
-    }
-    colorsExportBusyRef.current = true;
-    toast.loading(`Preparing colors bundle… 0/${palette.length}`, { id: 'bk-colors-export' });
-    try {
-      const blob = await buildAllColorsZip(palette, brandName, (done, total, name) => {
-        toast.loading(`Preparing colors bundle… ${done}/${total}`, {
-          id: 'bk-colors-export',
-          description: name,
-        });
-      });
-      triggerBlobDownload(blob, `${slugifyName(brandName)}-colors.zip`);
-      const mb = blob.size / (1024 * 1024);
-      toast.success('Colors bundle downloaded', {
-        id: 'bk-colors-export',
-        description: `${palette.length} colors · ${mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(blob.size / 1024))} KB`}`,
-      });
-    } catch (err) {
-      toast.error('Colors export failed', {
-        id: 'bk-colors-export',
-        description: err instanceof Error ? err.message : 'Unknown error',
-      });
-    } finally {
-      colorsExportBusyRef.current = false;
-    }
-  }, []);
-
+  /**
+   * Download one card — or, when `templateId` is given, ONE VARIANT of it.
+   *
+   * ONE PATH. Every card, every tile, every group header and the Export
+   * Kit reach `downloadEntry`, so what a format row means is decided in
+   * one place and cannot be decided differently in another.
+   *
+   * This function used to hold four bespoke arms — Logos, Colors, Fonts,
+   * Icons — that called their own bundle builders and never read `choice`
+   * at all. Measured: the Logos card's *Vector (SVG)* and *For web (PNG)*
+   * rows both handed over the same 439 774-byte archive of fifteen PNGs
+   * and no SVG, and the Typography card answered all five of its rows
+   * with the same folder of `.ttf` files. Deleting them is the fix; the
+   * walker already honoured the format for every other family.
+   *
+   * A brand-asset TILE is still its own artifact — one logo on one ground,
+   * one swatch, one glyph — so it rasterises itself rather than exporting
+   * its whole family. It honours the format now too, which it also used to
+   * ignore: every row on a tile produced a PNG.
+   */
   const handleDownloadCard = useCallback(
-    async (t: EditorTarget) => {
+    async (
+      t: EditorTarget,
+      choice: DownloadChoice = { format: 'png' },
+      templateId?: string,
+    ) => {
       const b = effectiveBrand;
       const slug = slugifyName(b.name);
+      const one = templateId
+        ? (t.templates ?? []).find((tpl) => tpl.id === templateId)
+        : undefined;
+      const entry = getEntryFor(t.sectionKey, t.label);
+      const label = t.displayLabel ?? t.label;
+      // A tile can answer the five picture rows out of its own drawing.
+      // Anything else — the font files, the strategy record — belongs to
+      // the FAMILY, so it falls through to the shared writer.
+      const tileFormat =
+        choice.format === 'png' ||
+        choice.format === 'jpg' ||
+        choice.format === 'pdf' ||
+        choice.format === 'custom' ||
+        choice.format === 'svg';
       try {
-        switch (t.label) {
-          case 'Logos': {
-            const count = await downloadLogosZip(b);
-            if (count === 0) toast('No logos yet', { description: 'Add a logo in Setup first.' });
+        if (templateId && t.sectionKey === 'brand-assets' && tileFormat) {
+          if (!one || !sourceBrand) {
+            toast(`Nothing to export for ${label} yet`);
             return;
           }
-          case 'Colors': {
-            await runColorsExport(paletteOf(b), b.name);
+          // …unless the tile is an EMPTY STATE. The Photos card renders
+          // "No photos yet" when the brand has none, and rasterising that
+          // shipped a picture of an error message under the missing
+          // photograph's own name — `skam-grain-texture-overlay.png` was a
+          // white card reading "No photos yet" (QA Q14).
+          const missing = entry ? entryUnavailableReason(entry, b) : undefined;
+          if (missing) {
+            toast(`Nothing to export for ${one.name}`, { description: missing });
             return;
           }
-          case 'Fonts': {
-            const result = await downloadFontsBundle(
-              b.fonts.map((f) => ({ name: f.family, files: f.files })),
-              `${slug}-fonts`,
-            );
-            if (result.missing.length > 0) {
-              toast(`Couldn't bundle ${result.missing.join(', ')}`, {
-                description: 'Upload the font in Setup → Typography to include it next time.',
+          const file = `${slug}-${slugifyName(one.name)}`;
+          if (choice.format === 'svg') {
+            // The vector of a tile is the tile's own drawing, read off the
+            // tile. A Flaticon glyph is a font and a recoloured logo is a
+            // CSS mask — neither has one, and saying so beats handing over
+            // a PNG with `.svg` on the end.
+            const svg = document
+              .querySelector<HTMLElement>(
+                `.bk-stage-layer--page2 [data-template-id="${templateId}"]`,
+              )
+              ?.querySelector('svg');
+            if (!svg) {
+              toast(`${one.name} has no vector artwork`, {
+                description:
+                  'This design is drawn as a font glyph or a mask — download the PNG instead.',
               });
-            }
-            return;
-          }
-          case 'Icons': {
-            const templates = (t.templates ?? []).slice(0, b.icons.length);
-            if (templates.length === 0) {
-              toast('No icons yet', { description: 'Add icons from the Icons drilldown first.' });
               return;
             }
-            await withOffscreenMounts(
-              templates.map((tpl) => (
-                <span key={tpl.id} className="brand-asset-render--icon-host">
-                  {renderTemplateDesign(tpl, sourceBrand ?? ({} as Brand), b)}
-                </span>
-              )),
-              96,
-              96,
-              async (hosts) => {
-                const entries: IconExportEntry[] = hosts.map((el, i) => ({
-                  name: templates[i]?.name ?? `Icon ${i + 1}`,
-                  source: b.icons[i] ?? '',
-                  element: el,
-                }));
-                await downloadIconsBundle(entries, `${slug}-icons`);
-              },
-            );
-            return;
-          }
-          case 'Photos': {
-            const photos = b.photos.filter((p) => p.src);
-            if (photos.length === 0) {
-              toast('No photos yet', { description: 'Add photos in Setup first.' });
-              return;
-            }
-            const { default: JSZip } = await import('jszip');
-            const zip = new JSZip();
-            for (let i = 0; i < photos.length; i += 1) {
-              const res = await fetch(photos[i].src).catch(() => null);
-              const blob = res ? await res.blob() : null;
-              if (blob) zip.file(`photo-${i + 1}.${blob.type.split('/')[1] || 'png'}`, blob);
-            }
-            triggerBlobDownload(await zip.generateAsync({ type: 'blob' }), `${slug}-photos.zip`);
-            return;
-          }
-          case 'About': {
-            downloadAboutDoc(b);
-            return;
-          }
-          default: {
-            // Template deliverable — rasterize the first variant.
-            const tpl = t.template ?? t.templates?.[0];
-            if (!tpl || !sourceBrand) {
-              toast(`Nothing to export for ${t.label} yet`);
-              return;
-            }
-            const aspect = PICKER_ASPECT_BY_LABEL[t.label] ?? 1.6;
-            // Export what the user SAVED, not the brand defaults. The
-            // editor's own Download snapshots the live DOM; every other
-            // export path rasterises the renderer offscreen and has to be
-            // handed the content explicitly.
-            const saved = loadBrandCustomizations(customizationBrandId);
-            const blob = await snapshotTemplatePng(
-              renderTemplateDesign(tpl, sourceBrand, b, contentForTemplate(saved, tpl, b)),
-              260,
-              aspect,
-            );
-            if (!blob) throw new Error('Rasterization produced no image');
             triggerBlobDownload(
-              blob,
-              `${slug}-${slugifyName(t.label)}-${slugifyName(tpl.name)}.png`,
+              new Blob([svg.outerHTML], { type: 'image/svg+xml' }),
+              `${file}.svg`,
             );
             return;
           }
+          const png = await snapshotTemplatePng(
+            renderTemplateDesign(one, sourceBrand, b),
+            260,
+            aspectForLabel(t.label),
+          );
+          if (!png) throw new Error('Rasterization produced no image');
+          if (choice.format === 'pdf') {
+            triggerBlobDownload(
+              await pngToPdf(png, PRINT_PAGE_MM[t.label] ?? 'fit'),
+              `${file}.pdf`,
+            );
+          } else if (choice.format === 'jpg') {
+            triggerBlobDownload(await pngToJpg(png), `${file}.jpg`);
+          } else if (choice.format === 'custom' && choice.size) {
+            triggerBlobDownload(
+              await resizePng(png, choice.size),
+              `${file}-${choice.size.width}px.png`,
+            );
+          } else {
+            triggerBlobDownload(png, `${file}.png`);
+          }
+          return;
         }
+        if (entry) {
+          const id = toast.loading(`Preparing ${one?.name ?? label}…`);
+          const result = await downloadEntry(
+            entry,
+            {
+              brand: b,
+              sourceBrand,
+              entries: [entry],
+              saved: loadBrandCustomizations(customizationBrandId),
+              featuredIdsByLabel: templateId
+                ? // The whole point: this card shows exactly one design here.
+                  { ...featuredIdsByLabel, [t.label]: [templateId] }
+                : featuredIdsByLabel,
+              // One family, asked for by name, gets the print originals the
+              // whole-kit zip deliberately leaves out.
+              depth: 'full',
+            },
+            // …and the file says WHICH design it is. Three Business Card
+            // tiles used to arrive as three files called
+            // `raqm-business-card.png` (QA Q22).
+            templateId ? { ...choice, variant: one?.name } : choice,
+          );
+          if (result.added) toast.success(`${one?.name ?? label} downloaded`, { id });
+          else {
+            toast.error(`Couldn't download ${one?.name ?? label}`, {
+              id,
+              description: result.skipped[0]?.reason,
+            });
+          }
+          return;
+        }
+        // A deliverable with no catalog entry — rasterize the first variant.
+        // Export what the user SAVED, not the brand defaults.
+        const tpl = t.template ?? t.templates?.[0];
+        if (!tpl || !sourceBrand) {
+          toast(`Nothing to export for ${t.label} yet`);
+          return;
+        }
+        const saved = loadBrandCustomizations(customizationBrandId);
+        const blob = await snapshotTemplatePng(
+          renderTemplateDesign(tpl, sourceBrand, b, contentForTemplate(saved, tpl, b)),
+          260,
+          aspectForLabel(t.label),
+        );
+        if (!blob) throw new Error('Rasterization produced no image');
+        triggerBlobDownload(
+          blob,
+          `${slug}-${slugifyName(t.label)}-${slugifyName(tpl.name)}.png`,
+        );
       } catch (err) {
         toast.error(`Download failed`, {
           description: err instanceof Error ? err.message : 'Unknown error',
         });
       }
     },
-    [effectiveBrand, sourceBrand, runColorsExport],
+    [effectiveBrand, sourceBrand, customizationBrandId, featuredIdsByLabel],
+  );
+
+  /**
+   * Copy a tile's vector, from the tile.
+   *
+   * Read off the RENDERED tile rather than reconstructed from the model:
+   * what the user is looking at is the answer, and the brand-asset
+   * renderers are being reworked family by family — a copy that rebuilt the
+   * artwork itself would drift from the artwork on screen.
+   *
+   * A design that is not drawn as an SVG (a Flaticon glyph is a font, a
+   * recoloured logo is a CSS mask) says so rather than copying nothing.
+   */
+  const handleCopySvg = useCallback(async (templateId: string, name: string) => {
+    const tile = document.querySelector<HTMLElement>(
+      `.bk-stage-layer--page2 [data-template-id="${templateId}"]`,
+    );
+    const svg = tile?.querySelector('svg');
+    if (!svg) {
+      toast(`${name} has no vector artwork`, {
+        description: 'This design is drawn as a font glyph or a mask — download a PNG instead.',
+      });
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(svg.outerHTML);
+      toast.success('SVG copied to your clipboard');
+    } catch (err) {
+      toast.error("Couldn't copy the SVG", {
+        description: err instanceof Error ? err.message : 'Clipboard access was refused.',
+      });
+    }
+  }, []);
+
+  /**
+   * Promote a variant to the front of its card's featured list.
+   *
+   * "Featured" is one list with three readers — the card's cover, the
+   * drilldown's showcase, and what a download ships when nobody named a
+   * variant. Moving an id to the FRONT is therefore the visible act: the
+   * card's face changes, and so does what Export Kit puts in the zip. An id
+   * that is not in the list yet is added by the same move, which is what
+   * makes this work from the picker as well as from the showcase.
+   */
+  const handleSetFeatured = useCallback(
+    (label: string, templateId: string, templates?: ReadonlyArray<BrandKitTemplate>) => {
+      setFeaturedIdsByLabel((prev) => {
+        const current =
+          prev[label] ??
+          DEFAULT_FEATURED_IDS_BY_LABEL[label] ??
+          (templates ?? []).slice(0, 3).map((t) => t.id);
+        const next = [templateId, ...current.filter((id) => id !== templateId)];
+        saveFeaturedVariants(customizationBrandId, label, next);
+        return { ...prev, [label]: next };
+      });
+      toast.success('Set as cover', {
+        description: 'It is now this card’s face and its default download.',
+      });
+    },
+    [customizationBrandId],
+  );
+
+  /**
+   * `Use Template` — hands a fresh, INDEPENDENT snapshot of this
+   * variant to the global Design editor. Spec §7.2: this COPIES, it
+   * does not subscribe — editing the Brand Kit master later must never
+   * reach a Design created here. Only deliverables with a registered
+   * `contentTypeId` (Invoice, for this slice) are usable this way; the
+   * caller gates the affordance so this only fires for those.
+   *
+   * The copy is taken from the brand's MASTER for this variant when one
+   * exists — that is the whole point of `Edit Template`: tune the invoice
+   * once, and every invoice started afterwards begins from the tuned one.
+   * With no master (nobody has ever tuned this variant) it starts from
+   * the brand's defaults, exactly as before.
+   *
+   * It deliberately does NOT seed a master. Masters stay lazily created
+   * by `Edit Template` alone, so merely using a template never mints
+   * brand-level state the user did not ask for.
+   */
+  const handleUseTemplate = useCallback(
+    async (template: BrandKitTemplate, deliverable: DeliverableDef) => {
+      const contentTypeId = deliverable.contentTypeId;
+      if (!contentTypeId) {
+        toast.error('This deliverable cannot be used yet');
+        return;
+      }
+      const kind = contentKindForTemplateType(template.type);
+      if (!kind) {
+        toast.error('This deliverable cannot be used yet');
+        return;
+      }
+      if (!sourceBrand) {
+        toast.error('Use Template needs a saved brand');
+        return;
+      }
+      if (!designStorage) {
+        toast.error('Design storage is unavailable');
+        return;
+      }
+      const designId = crypto.randomUUID();
+      const doc =
+        (await instanceFromMaster({
+          storage: designStorage,
+          brandId: sourceBrand.id,
+          contentType: contentTypeId,
+          templateId: template.id,
+          designId,
+        })) ??
+        createTemplateInstanceDocument({
+          designId,
+          brandId: sourceBrand.id,
+          contentType: contentTypeId,
+          templateId: template.id,
+          content: defaultContentFor(kind, effectiveBrand),
+          design: {},
+          sourceTemplateId: template.id,
+        });
+      try {
+        await designStorage.saveDesign(sourceBrand.id, designId, doc, {
+          name: `${deliverable.label} — ${template.name}`,
+          contentType: contentTypeId,
+          isTemplate: false,
+          sourceTemplateId: template.id,
+        });
+      } catch (err) {
+        toast.error('Could not create design', {
+          description: err instanceof Error ? err.message : 'Unknown error',
+        });
+        return;
+      }
+      navigate(`/b/${sourceBrand.slug}/design/${designId}`);
+    },
+    [sourceBrand, designStorage, effectiveBrand, navigate],
+  );
+
+  /**
+   * `Edit Template` — opens the CANONICAL MASTER for this variant, not a
+   * new instance. Brand-level template tuning, never client data. The
+   * master is seeded lazily on first use (`ensureMasterDesign`) and reused
+   * on every later call — same (contentType, templateId) always resolves
+   * to the same design id.
+   */
+  const handleEditTemplate = useCallback(
+    async (template: BrandKitTemplate, deliverable: DeliverableDef) => {
+      const contentTypeId = deliverable.contentTypeId;
+      if (!contentTypeId) {
+        toast.error('This deliverable cannot be used yet');
+        return;
+      }
+      const kind = contentKindForTemplateType(template.type);
+      if (!kind) {
+        toast.error('This deliverable cannot be used yet');
+        return;
+      }
+      if (!sourceBrand) {
+        toast.error('Edit Template needs a saved brand');
+        return;
+      }
+      if (!designStorage) {
+        toast.error('Design storage is unavailable');
+        return;
+      }
+      let masterId: string;
+      try {
+        masterId = await ensureMasterDesign({
+          storage: designStorage,
+          brandId: sourceBrand.id,
+          contentType: contentTypeId,
+          templateId: template.id,
+          label: `${deliverable.label} — ${template.name}`,
+          seedContent: defaultContentFor(kind, effectiveBrand),
+        });
+      } catch (err) {
+        toast.error('Could not open master template', {
+          description: err instanceof Error ? err.message : 'Unknown error',
+        });
+        return;
+      }
+      navigate(`/b/${sourceBrand.slug}/design/${masterId}`);
+    },
+    [sourceBrand, designStorage, effectiveBrand, navigate],
   );
 
   // Section-level download (the small icon in each section header).
   // Brand Assets → the full kit bundle; template sections → a zip with
   // one rasterized PNG per card (its first variant).
   /**
-   * Bundle a whole group.
+   * Run an export and keep the page usable while it runs.
    *
-   * Driven by the ENTRIES the group actually shows, not by the storage
-   * section's full card list — otherwise a group would quietly export
-   * things the viewer cannot see, and (for a group whose items were
-   * regrouped) miss things they can. Composed items have no variant to
-   * rasterise and are skipped; a group made only of those offers no
-   * download at all (see the render).
+   * One job at a time, driven by CATALOG ENTRIES — the whole kit is every
+   * visible entry, a group is that group's entries, and both go through
+   * the same walker. A progress toast names the unit being worked on and
+   * carries a Cancel that is honoured between units, and anything that
+   * could not be included is reported rather than quietly missing.
    */
-  const handleDownloadGroup = useCallback(
-    async (entries: ReadonlyArray<KitEntry>, groupName: string) => {
-      const b = effectiveBrand;
-      const slug = slugifyName(b.name);
-      const id = toast.loading(`Preparing ${groupName} download…`);
+  const [exportingKit, setExportingKit] = useState(false);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  /**
+   * The live progress line, and the finished archive.
+   *
+   * Both exist so the surface the user was LOOKING at can answer. Before
+   * this the picker closed on the click and thirty-three seconds later a
+   * file appeared with nothing said anywhere the user was looking (QA D47).
+   */
+  const [exportProgress, setExportProgress] = useState<string | null>(null);
+  const [exportDone, setExportDone] = useState<
+    { fileName: string; items: number; bytes: number } | null
+  >(null);
+  /**
+   * PROGRESS IS PAINTED AT HUMAN SPEED, NOT AT MACHINE SPEED.
+   *
+   * `zip.generateAsync`'s callback fires per chunk — thousands of times for
+   * a 250-file archive — and every one of them called `toast.loading` with a
+   * new string. Sonner re-measures its stack inside a `flushSync` on each
+   * update, so React's nested-update counter tripped and every export logged
+   * "Maximum update depth exceeded" (QA D48, 4 on raqm and 6 on skam;
+   * measured here at sonner.js:282 inside flushSync).
+   *
+   * The walker is right to report accurately — the throttle belongs at the
+   * UI boundary, which is here. A label that changes more often than it can
+   * be read is not more informative.
+   */
+  const lastProgressPaintRef = useRef(0);
+  const lastProgressLabelRef = useRef('');
+  const paintProgress = useCallback((label: string, force = false) => {
+    if (label === lastProgressLabelRef.current) return false;
+    const now = Date.now();
+    if (!force && now - lastProgressPaintRef.current < PROGRESS_PAINT_MS) return false;
+    lastProgressPaintRef.current = now;
+    lastProgressLabelRef.current = label;
+    setExportProgress(label);
+    return true;
+  }, []);
+
+  const runKitExport = useCallback(
+    async (
+      entries: ReadonlyArray<KitEntry>,
+      title: string,
+      fileSuffix: string,
+      allVariants = false,
+      formats?: KitExportFormats,
+    ) => {
+      if (exportAbortRef.current) {
+        toast('An export is already running');
+        return;
+      }
+      const controller = new AbortController();
+      exportAbortRef.current = controller;
+      setExportingKit(true);
+      const cancel = { label: 'Cancel', onClick: () => controller.abort() };
+      lastProgressPaintRef.current = 0;
+      lastProgressLabelRef.current = '';
+      setExportDone(null);
+      paintProgress(`Exporting ${title}…`, true);
+      const id = toast.loading(`Exporting ${title}…`, { duration: Infinity, action: cancel });
       try {
-        // Brand Assets has a real, purpose-built bundle already.
-        if (entries.every((e) => e.sectionKey === 'brand-assets')) {
-          await downloadKitZip(b);
-          toast.success('Brand assets exported', { id });
-          return;
-        }
-        if (!sourceBrand) {
-          toast.error('Export needs a saved brand', { id });
-          return;
-        }
-        const { default: JSZip } = await import('jszip');
-        const zip = new JSZip();
-        const saved = loadBrandCustomizations(customizationBrandId);
-        let added = 0;
-        for (const entry of entries) {
-          if (entry.view !== 'variants') continue;
-          const tpl = variantsForCard(entry.sectionKey, entry.storageLabel, b)[0];
-          if (!tpl) continue;
-          const aspect = PICKER_ASPECT_BY_LABEL[entry.storageLabel] ?? 1.6;
-          const blob = await snapshotTemplatePng(
-            renderTemplateDesign(tpl, sourceBrand, b, contentForTemplate(saved, tpl, b)),
-            260,
-            aspect,
-          );
-          if (blob) {
-            zip.file(`${slugifyName(entry.label)}.png`, blob);
-            added += 1;
-          }
-        }
-        if (added === 0) {
-          toast.error(`Nothing to export for ${groupName} yet`, { id });
-          return;
-        }
-        triggerBlobDownload(
-          await zip.generateAsync({ type: 'blob' }),
-          `${slug}-${slugifyName(groupName)}.zip`,
-        );
-        toast.success(`${groupName} exported`, { id });
-      } catch (err) {
-        toast.error('Download failed', {
-          id,
-          description: err instanceof Error ? err.message : 'Unknown error',
+        const result = await downloadEverything({
+          brand: effectiveBrand,
+          sourceBrand,
+          entries,
+          saved: loadBrandCustomizations(customizationBrandId),
+          featuredIdsByLabel,
+          allVariants,
+          formats,
+          signal: controller.signal,
+          fileName: `${slugifyName(effectiveBrand.name)}-${fileSuffix}.zip`,
+          onProgress: (p) => {
+            const label =
+              p.phase === 'zipping' ? p.label : `${p.label} — ${p.done + 1} of ${p.total}`;
+            // Only the ZIPPING phase is throttled, and only it needs to be:
+            // collecting fires once per unit — 37 ticks across half a minute,
+            // which is information — while `generateAsync` fires per chunk.
+            // Throttling both would swallow the first unit's name, which is
+            // the one line that says the export has actually started.
+            if (paintProgress(label, p.phase !== 'zipping')) {
+              toast.loading(label, { id, duration: Infinity, action: cancel });
+            }
+          },
         });
+        if (result.added === 0) {
+          setExportProgress(null);
+          toast.error(`Nothing to export for ${title} yet`, {
+            id,
+            duration: 5000,
+            action: undefined,
+          });
+          return;
+        }
+        const missed = result.skipped;
+        const fileName = `${slugifyName(effectiveBrand.name)}-${fileSuffix}.zip`;
+        // The archive that was actually written, so the picker can show what
+        // arrived rather than closing on the click and leaving the user to
+        // guess whether thirty-three seconds of waiting produced anything.
+        setExportDone({ fileName, items: result.added, bytes: result.blob.size });
+        setExportProgress(null);
+        toast.success(`${title} exported`, {
+          id,
+          // Long enough to be read by someone who looked away for half a
+          // minute — which, for a half-minute export, is everyone.
+          duration: 12000,
+          // Sonner MERGES an update onto the toast it replaces, so the
+          // progress toast's Cancel survived into the success one and a
+          // finished export offered to cancel itself. Cleared explicitly.
+          action: undefined,
+          description: [
+            `${fileName} · ${result.added} item${result.added === 1 ? '' : 's'} · ${readableBytes(result.blob.size)}`,
+            missed.length > 0
+              ? `Left out: ${missed.slice(0, 3).map((m) => m.label).join(', ')}${
+                  missed.length > 3 ? ` and ${missed.length - 3} more` : ''
+                }.`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(' — '),
+        });
+      } catch (err) {
+        setExportProgress(null);
+        if (isCancelled(err)) {
+          toast('Export cancelled', { id, duration: 3000, action: undefined });
+        } else {
+          toast.error('Export failed', {
+            id,
+            duration: 6000,
+            action: undefined,
+            description: err instanceof Error ? err.message : 'Unknown error',
+          });
+        }
+      } finally {
+        exportAbortRef.current = null;
+        setExportingKit(false);
       }
     },
-    [effectiveBrand, sourceBrand],
+    [effectiveBrand, sourceBrand, customizationBrandId, featuredIdsByLabel],
   );
 
-  // Top-right "Export kit" (KIT-02) — previously a dead button.
-  const [exportingKit, setExportingKit] = useState(false);
-  const handleExportKit = useCallback(async () => {
-    if (exportingKit) return;
-    setExportingKit(true);
-    const id = toast.loading('Bundling your brand kit…');
-    try {
-      await downloadKitZip(effectiveBrand);
-      toast.success('Brand kit exported', {
-        id,
-        description: 'Colors, fonts, logos, about and brand.json in one zip.',
-      });
-    } catch (err) {
-      toast.error('Export failed', {
-        id,
-        description: err instanceof Error ? err.message : 'Unknown error',
-      });
-    } finally {
-      setExportingKit(false);
-    }
-  }, [effectiveBrand, exportingKit]);
+  // Section-level download (the small icon in each group header).
+  const handleDownloadGroup = useCallback(
+    (entries: ReadonlyArray<KitEntry>, groupName: string) =>
+      runKitExport(entries, groupName, slugifyName(groupName)),
+    [runKitExport],
+  );
+
+  // Top-right "Export kit" — asks first. Everything is ticked, so the
+  // default is still "the whole kit"; the sheet exists so the user can
+  // take less than that without giving up the button.
+  const [exportPickerOpen, setExportPickerOpen] = useState(false);
+  const allEntries = useMemo(() => groups.flatMap((g) => g.entries), [groups]);
+  const handleExportKit = useCallback(() => setExportPickerOpen(true), []);
+  const handleExportChosen = useCallback(
+    (chosen: KitEntry[], allVariants: boolean, formats: KitExportFormats) => {
+      // THE PICKER STAYS OPEN. It used to close on the click, so the surface
+      // the user was looking at vanished and the only thing that ever said
+      // the export had finished was a six-second toast in a corner — which is
+      // why a 33-second export read as silence (QA D47). It now carries the
+      // progress and then the archive that arrived.
+      const whole = chosen.length === allEntries.length;
+      runKitExport(chosen, whole ? 'Brand kit' : 'Your selection', 'brand-kit', allVariants, formats);
+    },
+    [runKitExport, allEntries.length],
+  );
 
   // Apply a single rounded weight to every icon in the kit. Re-prefixes
   // each class name (camera → fi-{weight}-camera) and writes back into
@@ -652,6 +1050,16 @@ export function BrandKitCosmosPage({
   // from, not at the top of the sections list.
   const enterScrollYRef = useRef<number>(0);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  // The two stage layers. Both stay mounted for the crossfade, so
+  // whichever one is not the current view has to be made INERT —
+  // `pointer-events: none` stops the mouse and nothing else, and Tab
+  // walked straight through the Overview sitting behind an open
+  // drilldown (QA Q18).
+  const page1Ref = useRef<HTMLDivElement | null>(null);
+  const page2Ref = useRef<HTMLDivElement | null>(null);
+  // The card that opened the drilldown, so Back returns focus to it
+  // instead of dropping the keyboard at the top of the document.
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   // Carries the in-app Back button's click origin across the
   // history.back() → popstate hop so the radial wipe still
   // radiates from the button. Stays null for browser/mouse-driven
@@ -692,10 +1100,25 @@ export function BrandKitCosmosPage({
       // the history stack grows by one. The popstate listener
       // (effective while view === 'drilldown') runs the actual exit.
       window.history.pushState({ bkDrilldown: true }, '');
-      // Smooth scroll up — runs in parallel with the wipe so the
-      // user sees tiles fading in WHILE they scroll up, not before
+      // Smooth scroll to the STAGE — runs in parallel with the wipe so
+      // the user sees tiles fading in WHILE they scroll, not before
       // arrival (would look "ready") and not after (would lag).
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      //
+      // Not `top: 0`: in the one-column layout the sidebar is ABOVE the
+      // board, so scrolling to the document top parked the user on the
+      // navigation and opening a card looked like it did nothing at all
+      // (QA Q8). The stage's own top is 0 on a two-column viewport, so
+      // the desktop behaviour is unchanged.
+      window.scrollTo({ top: stageScrollTop(stageRef.current), behavior: 'smooth' });
+      // Where Back should put the keyboard again — the card if the click
+      // landed on one (normalised from whichever inner control took the
+      // focus), otherwise whatever had it, which is the sidebar row when
+      // the item was opened from there.
+      const active = document.activeElement;
+      returnFocusRef.current =
+        active instanceof HTMLElement && active !== document.body
+          ? ((active.closest('.bk-card') as HTMLElement | null) ?? active)
+          : null;
       requestAnimationFrame(() => setView('drilldown'));
     },
     [],
@@ -802,6 +1225,28 @@ export function BrandKitCosmosPage({
     [drilldownTarget],
   );
 
+  /** The registry definition for the open drilldown, if it is one of
+   *  the generatable deliverables (Brand Assets cards have none). Only
+   *  a deliverable with `contentTypeId` set can offer `Use Template`. */
+  const drilldownDeliverable: DeliverableDef | undefined = useMemo(
+    () =>
+      drilldownTarget
+        ? getDeliverable(drilldownTarget.sectionKey, drilldownTarget.label)
+        : undefined,
+    [drilldownTarget],
+  );
+
+  /** Same lookup as `drilldownDeliverable`, but for whichever card is
+   *  open in the editor modal — the two can differ, since the editor
+   *  also opens directly from a section-page card (right-click Edit)
+   *  without going through the drilldown at all. Drives the modal's
+   *  `Use Template` / `Edit Template` footer. */
+  const editorDeliverable: DeliverableDef | undefined = useMemo(
+    () =>
+      editorTarget ? getDeliverable(editorTarget.sectionKey, editorTarget.label) : undefined,
+    [editorTarget],
+  );
+
   /**
    * The item the user is actually looking at — what the sidebar
    * highlights. This one IS gated on `view`, because exiting deliberately
@@ -893,324 +1338,404 @@ export function BrandKitCosmosPage({
     });
   }, [view, drilldownTarget]);
 
-  return (
-    <WorkspaceShell
-      rightActions={
-        <button
-          type="button"
-          className="pill-btn pill-btn--primary"
-          onClick={handleExportKit}
-          disabled={exportingKit}
-        >
-          <span>{exportingKit ? 'Exporting…' : 'Export kit'}</span>
-          <ArrowRight size={14} className="pill-btn-arrow" />
-        </button>
+  /**
+   * One layer at a time — for the mouse AND for the keyboard.
+   *
+   * Both stage layers stay mounted so the crossfade has something to fade
+   * between, and the CSS only ever took the mouse away from the inactive
+   * one. So with a drilldown open, Tab walked the Overview BEHIND it —
+   * "Edit Logos", "Download Logos", "Edit Colors" — and the drilldown's own
+   * tiles and their ⬇ / ✎ / ⋯ could not be reached at all (QA Q18).
+   *
+   * `inert` is the whole answer: it removes a subtree from the tab order,
+   * from the accessibility tree and from hit-testing, and it survives
+   * anything the layer contains. It is set imperatively rather than as a
+   * JSX prop because React 18 does not know the attribute.
+   *
+   * Focus then MOVES with the view: into the drilldown when it opens (the
+   * Back button, which is its first control), back to the card that opened
+   * it when it closes.
+   */
+  useEffect(() => {
+    const page1 = page1Ref.current;
+    const page2 = page2Ref.current;
+    const inactive = view === 'drilldown' ? page1 : page2;
+    const activeLayer = view === 'drilldown' ? page2 : page1;
+    inactive?.setAttribute('inert', '');
+    activeLayer?.removeAttribute('inert');
+
+    // Only move focus when the keyboard is what is driving — an
+    // editor/modal open above the stage owns focus and must keep it.
+    if (editorTarget || assetEditor) return;
+    if (view === 'drilldown') {
+      const back = page2?.querySelector<HTMLElement>('.bk-drilldown-back');
+      if (back && !page2?.contains(document.activeElement)) {
+        back.focus({ preventScroll: true });
       }
-    >
-      <div className="shell">
-        <KitSidebar
-          brand={effectiveBrand}
-          groups={groups}
-          activeKey={openEntry?.key ?? null}
-          onSelectOverview={handleSelectOverview}
-          onSelectEntry={handleSelectEntry}
-        />
-        <div className="board-wrap bk-cosmos-board">
-          <div ref={stageRef} className="bk-stage" data-active={view}>
-            {/* Page 1 — the Overview. One band per catalog group, each
-                holding only the items this viewer may see. Always
-                mounted, always visible (modulo the per-tile wipe). */}
-            <div className="bk-stage-layer bk-stage-layer--page1">
-              {groups.map((group) => (
-                <KitSection
-                  key={group.id}
-                  dataKey={group.id}
-                  title={group.label}
-                  onDownload={
-                    // A group of composed views has nothing to rasterise
-                    // — offering Download there only ever produced
-                    // "nothing to export".
-                    group.entries.some((e) => e.view === 'variants')
-                      ? () => handleDownloadGroup(group.entries, group.label)
-                      : undefined
-                  }
-                >
-                  <EntryGrid
-                    entries={group.entries}
-                    brand={effectiveBrand}
-                    onPickCard={handlePickCard}
-                    onEditCard={(t) => setEditorTarget(t)}
-                    onDownloadCard={handleDownloadCard}
-                  />
-                </KitSection>
-              ))}
-            </div>
-            {/* Page 2 — drilldown. Mounted on the first card click
-                and stays in the DOM forever after (target updates
-                in place). Lives behind page 1 with opacity 0 until
-                the wipe reveals it. */}
-            {drilldownTarget !== null && (
-              <div className="bk-stage-layer bk-stage-layer--page2">
-                <BrandKitDrilldown
-                  target={drilldownTarget}
-                  entry={targetEntry}
-                  sourceBrand={sourceBrand}
-                  mockBrand={effectiveBrand}
-                  onBack={requestExitDrilldown}
-                  onPickVariant={(template) =>
-                    setEditorTarget({ ...drilldownTarget, template })
-                  }
-                  onAddIcon={() => setIconPickerOpen(true)}
-                  onSetGlobalIconWeight={handleSetGlobalIconWeight}
-                  iconTintOverride={iconTintOverride}
-                  onSetGlobalIconTint={setIconTintOverride}
-                  featuredIds={
-                    PICKER_LABELS.has(drilldownTarget.label)
-                      ? featuredIdsByLabel[drilldownTarget.label] ??
-                        (drilldownTarget.templates ?? [])
-                          .slice(0, 3)
-                          .map((t) => t.id)
-                      : undefined
-                  }
-                  onAddVariants={
-                    PICKER_LABELS.has(drilldownTarget.label)
-                      ? () => setPickerLabel(drilldownTarget.label)
-                      : undefined
-                  }
-                  onAddColor={handleAddColor}
-                  onDownload={async () => {
-                    // Colors drilldown bundles every core/accent/grey
-                    // swatch into one zip, each color in its own
-                    // folder with svg/png/jpg/ai for both the base
-                    // tile and the shades stack. Other drilldowns
-                    // still toast — their export flows aren't built
-                    // out yet.
-                    if (drilldownTarget.label === 'Fonts') {
-                      // Bulk Fonts download. Bytes come straight from
-                      // whatever the user uploaded in Setup
-                      // (round-tripped through Brand.typography.files).
-                      // No file picker — if a family was uploaded it's
-                      // already on the mock; Google Fonts fills in
-                      // anything that wasn't.
+    } else if (returnFocusRef.current?.isConnected) {
+      const back = returnFocusRef.current;
+      returnFocusRef.current = null;
+      // Never restore into the layer that has just gone inert, and never
+      // fight a focus the user has already moved somewhere real.
+      const stranded = !document.activeElement || document.activeElement === document.body;
+      if (!back.closest('[inert]') && (stranded || page2?.contains(document.activeElement))) {
+        back.focus({ preventScroll: true });
+      }
+    }
+  }, [view, drilldownTarget, editorTarget, assetEditor]);
+
+  return (
+    /* Every editor in the kit docks into ONE host — the third column of
+       the shell above. The provider is what lets a panel mounted here,
+       beside the shell, portal into it: its confirmation dialogs stay at
+       PAGE level, where a scrim can actually cover the page (`.panel` is
+       sticky, which creates a stacking context — CLAUDE.md). */
+    <KitDockProvider host={dockHost}>
+      <WorkspaceShell
+        rightActions={
+          <button
+            type="button"
+            className="pill-btn pill-btn--primary"
+            onClick={handleExportKit}
+            disabled={exportingKit}
+          >
+            <span>{exportingKit ? 'Exporting…' : 'Export kit'}</span>
+            <ArrowRight size={14} className="pill-btn-arrow" />
+          </button>
+        }
+      >
+        {/* THE EDITOR IS A COLUMN OF THIS GRID, NOT A LAYER OVER IT.
+            `data-dock` is what grows the third track (components/
+            kitDock.css); the board is its sibling and reflows into what is
+            left, which is the whole point — the kit stays visible and
+            clickable while it is being edited. */}
+        <div className="shell" data-dock={dockOpen ? 'open' : undefined}>
+          <KitSidebar
+            brand={effectiveBrand}
+            groups={groups}
+            activeKey={openEntry?.key ?? null}
+            onSelectOverview={handleSelectOverview}
+            onSelectEntry={handleSelectEntry}
+          />
+          <div className="board-wrap bk-cosmos-board" data-workspace-main>
+            <div ref={stageRef} className="bk-stage" data-active={view}>
+              {/* Page 1 — the Overview. One band per catalog group, each
+                  holding only the items this viewer may see. Always
+                  mounted, always visible (modulo the per-tile wipe). */}
+              <div ref={page1Ref} className="bk-stage-layer bk-stage-layer--page1">
+                {groups.map((group) => (
+                  <KitSection
+                    key={group.id}
+                    dataKey={group.id}
+                    title={group.label}
+                    // Every group is exportable now: a composed view
+                    // rasterises as a page body and Strategy writes the
+                    // about document, so there is no group whose Download
+                    // can only answer "nothing to export".
+                    onDownload={() => handleDownloadGroup(group.entries, group.label)}
+                  >
+                    <EntryGrid
+                      entries={group.entries}
+                      brand={effectiveBrand}
+                      sourceBrand={sourceBrand}
+                      featuredIdsByLabel={featuredIdsByLabel}
+                      savedContent={liveContent}
+                      onPickCard={handlePickCard}
+                      onEditCard={(t) => {
+                        // A brand asset has its own editor. Editing Colors
+                        // means editing the PALETTE, not retouching one
+                        // swatch tile's stock artwork.
+                        if (t.sectionKey === 'brand-assets' && ASSET_EDITOR_LABELS.has(t.label)) {
+                          openAssetEditor(t.label);
+                          return;
+                        }
+                        setEditorTarget(t);
+                      }}
+                      onDownloadCard={handleDownloadCard}
+                    />
+                  </KitSection>
+                ))}
+              </div>
+              {/* Page 2 — drilldown. Mounted on the first card click
+                  and stays in the DOM forever after (target updates
+                  in place). Lives behind page 1 with opacity 0 until
+                  the wipe reveals it. */}
+              {drilldownTarget !== null && (
+                <div ref={page2Ref} className="bk-stage-layer bk-stage-layer--page2">
+                  <BrandKitDrilldown
+                    target={drilldownTarget}
+                    entry={targetEntry}
+                    sourceBrand={sourceBrand}
+                    mockBrand={effectiveBrand}
+                    savedContent={liveContent}
+                    onBack={requestExitDrilldown}
+                    onUseTemplate={
+                      drilldownDeliverable?.contentTypeId
+                        ? (template) => handleUseTemplate(template, drilldownDeliverable)
+                        : undefined
+                    }
+                    onEditTemplate={
+                      drilldownDeliverable?.contentTypeId
+                        ? (template) => handleEditTemplate(template, drilldownDeliverable)
+                        : undefined
+                    }
+                    onPickVariant={(template) => {
+                      // A TILE'S PENCIL OPENS THE SAME EDITOR ITS CARD DOES.
+                      // Only the card's ✎ was re-pointed at the brand-asset
+                      // editors, so a tile still reached `BrandKitCardEditor` —
+                      // which has no fields for a brand asset and rendered an
+                      // empty right panel (QA Q6). One editor per asset, reached
+                      // from either place, opened on the variant that was
+                      // pressed.
+                      if (
+                        drilldownTarget.sectionKey === 'brand-assets' &&
+                        ASSET_EDITOR_LABELS.has(drilldownTarget.label)
+                      ) {
+                        openAssetEditor(drilldownTarget.label, template?.id);
+                        return;
+                      }
+                      setEditorTarget({ ...drilldownTarget, template });
+                    }}
+                    downloadOptions={
+                      targetEntry
+                        ? downloadOptionsFor(
+                            targetEntry,
+                            entryUnavailableReason(targetEntry, effectiveBrand),
+                          )
+                        : undefined
+                    }
+                    onDownloadVariant={(template, choice) =>
+                      handleDownloadCard(drilldownTarget, choice, template.id)
+                    }
+                    onSetFeatured={
+                      PICKER_LABELS.has(drilldownTarget.label)
+                        ? (template) =>
+                            handleSetFeatured(
+                              drilldownTarget.label,
+                              template.id,
+                              drilldownTarget.templates,
+                            )
+                        : undefined
+                    }
+                    onAddIcon={() => setIconPickerOpen(true)}
+                    onSetGlobalIconWeight={handleSetGlobalIconWeight}
+                    iconTintOverride={iconTintOverride}
+                    onSetGlobalIconTint={setIconTintOverride}
+                    onAddColor={handleAddColor}
+                    onDownload={async (choice) => {
+                      /*
+                       * THE HEADER IS THE WHOLE FAMILY, THROUGH THE SAME
+                       * WRITER EVERY OTHER DOWNLOAD USES.
+                       *
+                       * It used to be four bespoke branches — Fonts, Icons,
+                       * Colors, then a hand-rolled zip loop for everything
+                       * else — and three of the four read `choice` not at
+                       * all: whichever row of the menu you pressed on the
+                       * Typography, Icons or Colors wall, you got that
+                       * family's one bundle. `allVariants` is what makes
+                       * this the WALL rather than the card: every design
+                       * shown, not the featured one.
+                       */
+                      const entry = getEntryFor(
+                        drilldownTarget.sectionKey,
+                        drilldownTarget.label,
+                      );
+                      const label = drilldownTarget.displayLabel ?? drilldownTarget.label;
+                      if (!entry) {
+                        toast(`Nothing to export for ${label} yet`);
+                        return;
+                      }
+                      const id = toast.loading(`Preparing ${label}…`);
                       try {
-                        const families = effectiveBrand.fonts.map((f) => ({
-                          name: f.family,
-                          files: f.files,
-                        }));
-                        const zipBase = `${effectiveBrand.name.toLowerCase().replace(/\s+/g, '-')}-fonts`;
-                        const result = await downloadFontsBundle(
-                          families,
-                          zipBase,
+                        const result = await downloadEntry(
+                          entry,
+                          {
+                            // The tint the user picked on this wall is part
+                            // of the artwork they are looking at, and the
+                            // renderers read it off the brand.
+                            brand: iconTintOverride
+                              ? { ...effectiveBrand, iconTint: iconTintOverride }
+                              : effectiveBrand,
+                            sourceBrand,
+                            entries: [entry],
+                            saved: loadBrandCustomizations(customizationBrandId),
+                            featuredIdsByLabel,
+                            allVariants: true,
+                            depth: 'full',
+                          },
+                          choice,
                         );
-                        if (result.missing.length > 0) {
-                          toast(`Couldn't bundle ${result.missing.join(', ')}`, {
-                            description:
-                              "Upload the font in Setup → Typography to include it next time.",
+                        if (result.added) toast.success(`${label} downloaded`, { id });
+                        else {
+                          toast.error(`Couldn't download ${label}`, {
+                            id,
+                            description: result.skipped[0]?.reason,
                           });
                         }
                       } catch (err) {
                         toast.error('Download failed', {
-                          description:
-                            err instanceof Error ? err.message : 'Unknown error',
-                        });
-                      }
-                      return;
-                    }
-                    if (drilldownTarget.label === 'Icons') {
-                      // Snapshot every rendered icon tile in the
-                      // drilldown grid, paired with its template name
-                      // (already derived from the icon class name in
-                      // legacy-mapping). Rasterizing live DOM lets
-                      // the export inherit the user-picked tint and
-                      // weight without re-implementing them.
-                      // Capture the icon's wrapper, not the inner
-                      // `<i>` — Flaticon glyphs render via `::before`
-                      // and html2canvas measures the host's
-                      // bounding box. The host can collapse to 0×0
-                      // with `display: flex` + auto sizing, which
-                      // crashes `drawImage` downstream.
-                      const tiles = stageRef.current?.querySelectorAll<HTMLElement>(
-                        '.bk-stage-layer--page2 .brand-asset-render--icon',
-                      );
-                      const tplNames = (drilldownTarget.templates ?? []).map((t) => t.name);
-                      const iconSources = effectiveBrand.icons;
-                      const entries: IconExportEntry[] = [];
-                      tiles?.forEach((el, i) => {
-                        entries.push({
-                          name: tplNames[i] ?? `Icon ${i + 1}`,
-                          source: iconSources[i] ?? '',
-                          element: el,
-                        });
-                      });
-                      try {
-                        await downloadIconsBundle(
-                          entries,
-                          `${effectiveBrand.name.toLowerCase().replace(/\s+/g, '-')}-icons`,
-                        );
-                      } catch (err) {
-                        toast.error('Download failed', {
-                          description:
-                            err instanceof Error ? err.message : 'Unknown error',
-                        });
-                      }
-                      return;
-                    }
-                    if (drilldownTarget.label === 'Colors') {
-                      const palette: PaletteColor[] = [
-                        ...effectiveBrand.colors.core.map((c, i) => ({
-                          hex: c.hex,
-                          name: c.name,
-                          role:
-                            (['Primary', 'Secondary', 'Background'] as const)[i] ?? `Core ${i + 1}`,
-                        })),
-                        ...effectiveBrand.colors.accent.map((c) => ({
-                          hex: c.hex,
-                          name: c.name,
-                          role: 'Accent',
-                        })),
-                        ...effectiveBrand.colors.grey.map((c) => ({
-                          hex: c.hex,
-                          name: c.name,
-                          role: 'Neutral',
-                        })),
-                      ];
-                      await runColorsExport(palette, effectiveBrand.name);
-                      return;
-                    }
-                    // Template drilldowns (stationery / social / web /
-                    // guides / presentations / animations): bundle a
-                    // rasterized PNG of every visible variant.
-                    {
-                      const templates = drilldownTarget.templates ?? [];
-                      if (templates.length === 0 || !sourceBrand) {
-                        toast(`Nothing to export for ${drilldownTarget.label} yet`);
-                        return;
-                      }
-                      const id = toast.loading(
-                        `Preparing ${drilldownTarget.label} download…`,
-                      );
-                      try {
-                        const aspect =
-                          PICKER_ASPECT_BY_LABEL[drilldownTarget.label] ?? 1.6;
-                        const { default: JSZip } = await import('jszip');
-                        const zip = new JSZip();
-                        for (const tpl of templates) {
-                          const blob = await snapshotTemplatePng(
-                            renderTemplateDesign(tpl, sourceBrand, effectiveBrand),
-                            260,
-                            aspect,
-                          );
-                          if (blob) zip.file(`${slugifyName(tpl.name)}.png`, blob);
-                        }
-                        triggerBlobDownload(
-                          await zip.generateAsync({ type: 'blob' }),
-                          `${slugifyName(effectiveBrand.name)}-${slugifyName(drilldownTarget.label)}.zip`,
-                        );
-                        toast.success(`${drilldownTarget.label} exported`, { id });
-                      } catch (err) {
-                        toast.error('Download failed', {
                           id,
-                          description:
-                            err instanceof Error ? err.message : 'Unknown error',
+                          description: err instanceof Error ? err.message : 'Unknown error',
                         });
                       }
-                    }
-                  }}
-                />
-              </div>
-            )}
+                    }}
+                  />
+                </div>
+              )}
+            </div>
           </div>
+          <KitDockHost onHost={setDockHost} />
         </div>
-      </div>
-      <BrandKitCardEditor
-        brand={effectiveBrand}
-        sourceBrand={sourceBrand}
-        target={editorTarget}
-        initialCustomization={editorCustomization}
-        onClose={() => setEditorTarget(null)}
-        onSave={(t, customization) => {
-          const ok = saveCardCustomization(
-            customizationBrandId,
-            cardCustomizationKey(t),
-            customization,
-          );
-          if (ok) {
-            toast.success(`Saved ${t.label}`, {
-              description: 'Your customization is stored with this brand.',
-            });
-          } else {
-            toast.error(`Couldn't save ${t.label}`, {
-              description: 'Storage write failed — try again.',
-            });
-          }
-          setEditorTarget(null);
-        }}
-        onDownload={async (t) => {
-          // The editor preview already renders the user's live overrides
-          // — snapshot that DOM so the download matches what they see.
-          const host = document.querySelector<HTMLElement>('.bk-preview-host');
-          if (host) {
-            const id = toast.loading(`Exporting ${t.label}…`);
-            try {
-              const blob = await snapshotElementPng(host, 4);
-              if (!blob) throw new Error('Rasterization produced no image');
-              triggerBlobDownload(
-                blob,
-                `${slugifyName(effectiveBrand.name)}-${slugifyName(t.label)}.png`,
-              );
-              toast.success(`${t.label} exported`, { id });
-            } catch (err) {
-              toast.error('Download failed', {
-                id,
-                description: err instanceof Error ? err.message : 'Unknown error',
+        <BrandKitCardEditor
+          brand={effectiveBrand}
+          sourceBrand={sourceBrand}
+          target={editorTarget}
+          initialCustomization={editorCustomization}
+          onClose={closeCardEditor}
+          onDraftChange={handleCardDraft}
+          onSave={(t, customization) => {
+            const ok = saveCardCustomization(
+              customizationBrandId,
+              cardCustomizationKey(t),
+              customization,
+            );
+            if (ok) {
+              toast.success(`Saved ${t.label}`, {
+                description: 'Your customization is stored with this brand.',
+              });
+            } else {
+              toast.error(`Couldn't save ${t.label}`, {
+                description: 'Storage write failed — try again.',
               });
             }
-            return;
+            closeCardEditor();
+          }}
+          onDownload={async (t) => {
+            // The editor preview already renders the user's live overrides
+            // — snapshot that DOM so the download matches what they see.
+            const host = document.querySelector<HTMLElement>('.bk-preview-host');
+            if (host) {
+              // Top-centre, deliberately: the editor's Cancel · Download ·
+              // Save bar sits bottom-right, exactly where a toast lands by
+              // default. "Business Card exported" used to cover Save, and the
+              // click after a download went to the toast instead.
+              const where = { position: 'top-center' as const };
+              const id = toast.loading(`Exporting ${t.label}…`, where);
+              try {
+                const blob = await snapshotElementPng(host, 4);
+                if (!blob) throw new Error('Rasterization produced no image');
+                triggerBlobDownload(
+                  blob,
+                  `${slugifyName(effectiveBrand.name)}-${slugifyName(t.label)}.png`,
+                );
+                toast.success(`${t.label} exported`, { id, ...where });
+              } catch (err) {
+                toast.error('Download failed', {
+                  id,
+                  ...where,
+                  description: err instanceof Error ? err.message : 'Unknown error',
+                });
+              }
+              return;
+            }
+            // No live preview (cover-image cards) — fall back to the
+            // same offscreen path the card download uses.
+            await handleDownloadCard(t);
+          }}
+          onUpdateIconAt={handleUpdateIconAt}
+          onUseTemplate={
+            editorDeliverable?.contentTypeId
+              ? (template) => handleUseTemplate(template, editorDeliverable)
+              : undefined
           }
-          // No live preview (cover-image cards) — fall back to the
-          // same offscreen path the card download uses.
-          await handleDownloadCard(t);
-        }}
-        onUpdateIconAt={handleUpdateIconAt}
-      />
-      <IconPickerModal
-        open={iconPickerOpen}
-        selected={effectiveBrand.icons}
-        onPick={handleAddIcon}
-        onClose={() => setIconPickerOpen(false)}
-      />
-      <TemplatePickerModal
-        open={pickerLabel !== null}
-        title={pickerLabel ? `Add ${pickerLabel.toLowerCase()} variant` : ''}
-        tileAspect={pickerLabel ? PICKER_ASPECT_BY_LABEL[pickerLabel] ?? 1.6 : 1.6}
-        templates={
-          pickerLabel && drilldownTarget?.label === pickerLabel
-            ? drilldownTarget.templates ?? []
-            : []
-        }
-        excludedIds={
-          pickerLabel
-            ? featuredIdsByLabel[pickerLabel] ??
-              (drilldownTarget?.templates ?? []).slice(0, 3).map((t) => t.id)
-            : []
-        }
-        sourceBrand={sourceBrand}
-        mockBrand={effectiveBrand}
-        onPick={(tpl) => {
-          if (!pickerLabel) return;
-          setFeaturedIdsByLabel((prev) => {
-            const current =
-              prev[pickerLabel] ??
-              (drilldownTarget?.templates ?? []).slice(0, 3).map((t) => t.id);
-            if (current.includes(tpl.id)) return prev;
-            const next = [...current, tpl.id];
-            saveFeaturedVariants(customizationBrandId, pickerLabel, next);
-            return { ...prev, [pickerLabel]: next };
-          });
-        }}
-        onClose={() => setPickerLabel(null)}
-      />
-    </WorkspaceShell>
+          onEditTemplate={
+            editorDeliverable?.contentTypeId
+              ? (template) => handleEditTemplate(template, editorDeliverable)
+              : undefined
+          }
+        />
+        <ExportKitDialog
+          open={exportPickerOpen}
+          onClose={() => {
+            setExportPickerOpen(false);
+            setExportDone(null);
+            setExportProgress(null);
+          }}
+          entries={allEntries}
+          onExport={handleExportChosen}
+          busy={exportingKit}
+          progress={exportProgress}
+          done={exportDone}
+          onCancelExport={() => exportAbortRef.current?.abort()}
+        />
+        {/* The brand-asset editors. Each writes to the BRAND through the
+            Setup chain and confirms first; `onBrandChange` is the live
+            preview, so the kit behind the panel repaints as you edit.
+
+            Mounted only while OPEN, never all five behind an `open` flag:
+            `PhotosEditor` builds an uploader from the DI container the
+            moment it renders, so five always-mounted panels would stand up
+            machinery nobody asked for — and take the whole page down on any
+            surface that has not booted the container. */}
+        {assetEditor !== null && (
+          <>
+            <LogosEditor
+              open={assetEditor === 'Logos'}
+              onClose={closeAssetEditor}
+              brand={baseBrand}
+              sourceBrand={sourceBrand}
+              onBrandChange={setBrandPreview}
+              focusVariantId={assetEditorVariant}
+            />
+            <ColorsEditor
+              open={assetEditor === 'Colors'}
+              onClose={closeAssetEditor}
+              brand={baseBrand}
+              sourceBrand={sourceBrand}
+              onBrandChange={setBrandPreview}
+            />
+            <TypographyEditor
+              open={assetEditor === 'Fonts'}
+              onClose={closeAssetEditor}
+              brand={baseBrand}
+              sourceBrand={sourceBrand}
+              onBrandChange={setBrandPreview}
+            />
+            <IconsEditor
+              open={assetEditor === 'Icons'}
+              onClose={closeAssetEditor}
+              brand={baseBrand}
+              sourceBrand={sourceBrand}
+              onBrandChange={setBrandPreview}
+            />
+            {assetEditor === 'Photos' && (
+              <PhotosEditor
+                open
+                onClose={closeAssetEditor}
+                brand={baseBrand}
+                sourceBrand={sourceBrand}
+                onBrandChange={setBrandPreview}
+              />
+            )}
+            {assetEditor === 'About' && (
+              <StrategyEditor
+                open
+                onClose={closeAssetEditor}
+                brand={baseBrand}
+                sourceBrand={sourceBrand}
+                onBrandChange={setBrandPreview}
+              />
+            )}
+          </>
+        )}
+        <IconPickerModal
+          open={iconPickerOpen}
+          selected={effectiveBrand.icons}
+          onPick={handleAddIcon}
+          onClose={() => setIconPickerOpen(false)}
+        />
+      </WorkspaceShell>
+    </KitDockProvider>
   );
 }
 
@@ -1223,6 +1748,16 @@ type DrilldownProps = {
   /** Setup-shaped brand data — required for brand-asset variants
    *  whose renderers live in a MockBrand world. */
   mockBrand?: MockBrand;
+  /**
+   * Saved customizations WITH the open editor's live draft laid over them.
+   *
+   * A tile used to render the library's default whatever the user had
+   * saved, which was survivable while editing happened behind a scrim
+   * nobody could see past. Docked, the tile is right there beside the
+   * panel — so it has to be the artifact being edited, not a stock copy
+   * of it.
+   */
+  savedContent?: Record<string, SavedCardCustomization>;
   onBack: (origin?: Origin) => void;
   onPickVariant: (template?: BrandKitTemplate) => void;
   /** Optional — when provided, the Icons drilldown shows an "Add"
@@ -1239,20 +1774,29 @@ type DrilldownProps = {
   /** Pass a hex to set the global tint, or null to clear it and
    *  fall back to the per-tile default. */
   onSetGlobalIconTint?: (hex: string | null) => void;
-  /** Curated variant IDs for the current drilldown's card. When
-   *  defined, the grid renders only these tiles in this order — the
-   *  rest of the library is reachable via the "+" picker. Undefined
-   *  means render all of `target.templates` (used for cards with no
-   *  designed picker pattern, e.g. Brand Assets). */
-  featuredIds?: string[];
-  /** Opens the per-card variants picker (more variants from the
-   *  library). When defined alongside `featuredIds`, the drilldown
-   *  shows a "+" in its header. */
-  onAddVariants?: () => void;
   /** Optional — when provided, the Colors drilldown shows a "+"
    *  button that pops the inline HSV color picker (Setup parity). */
   onAddColor?: (group: 'core' | 'accent', hex: string) => void;
-  onDownload: () => void;
+  /** The family, in the format the shared menu was asked for. */
+  onDownload: (choice: DownloadChoice) => void;
+  /** Optional — when provided, right-clicking a variant tile offers
+   *  "Use Template" alongside "Edit". Only deliverables promoted to a
+   *  real Design content type pass this down; every other card's tile
+   *  stays a plain click-only button, unchanged. */
+  onUseTemplate?: (template: BrandKitTemplate) => void;
+  /** Optional — when provided, right-clicking a variant tile also offers
+   *  "Edit Template", which opens the CANONICAL MASTER (brand-level
+   *  tuning) instead of a fresh independent instance. Gated identically
+   *  to `onUseTemplate` — same deliverables, same content-type check. */
+  onEditTemplate?: (template: BrandKitTemplate) => void;
+  /** Download ONE variant — the design under the cursor, never the card's
+   *  first. The page narrows its shared writer to this id. */
+  onDownloadVariant?: (template: BrandKitTemplate, choice: DownloadChoice) => void;
+  /** The five download words this card can honour. */
+  downloadOptions?: DownloadOption[];
+  /** Promote a design to the card's face on the overview. Only offered
+   *  where the card really has a cover list to promote into. */
+  onSetFeatured?: (template: BrandKitTemplate) => void;
 };
 
 /**
@@ -1271,22 +1815,128 @@ type DrilldownProps = {
  * uses, just framed in our cosmos shell. Cards with no legacy
  * counterpart fall back to the shared cover image.
  */
+/**
+ * How many tiles paint before the observer has said anything.
+ *
+ * The rest wait for an IntersectionObserver (`useNearViewport`), the same
+ * deferral the overview's 37 covers use — with thirty designs on a wall,
+ * mounting thirty React renderers in one frame is the cost of opening a
+ * card.
+ *
+ * Four, not "the first screenful": the number has to hold for a narrow
+ * window as well as a wide one, and at 414px a document family is ONE
+ * column of 590px-tall tiles — a screenful there is one tile, and twelve
+ * is eleven invoices nobody asked for. Four is the first row at document
+ * density on a laptop and a small overshoot on a phone. The point of it
+ * is not to cover the fold (the observer does that, within a frame) but
+ * to make sure the tile the user pressed a card to see is never an empty
+ * box, not even for one frame.
+ */
+const EAGER_TILES = 4;
+
+/**
+ * A tile's live artwork — mounted when it is worth mounting, and NOT
+ * re-rendered because something else on the page moved.
+ *
+ * Both halves are needed and they answer different costs. The observer
+ * answers the FIRST paint: thirty renderers in one frame is what opening
+ * a card would otherwise cost. `memo` answers every frame after it — the
+ * drilldown holds six pieces of state (a tile menu, the download menu, the
+ * weight and colour popovers, the theme, the filter query), and without
+ * this each of them re-ran every renderer on the wall. Opening a context
+ * menu on each of twenty-two invoices in turn took the browser down.
+ *
+ * The memo holds because `content` is `undefined` for any design nobody
+ * has edited (`contentForTemplate` returns undefined with no saved
+ * record), which is nearly all of them; an edited design gets a new
+ * content object and repaints, which is exactly what the docked editor
+ * needs.
+ */
+const VariantArtwork = memo(function VariantArtwork({
+  template,
+  sourceBrand,
+  mockBrand,
+  content,
+  eager,
+}: {
+  template: BrandKitTemplate;
+  sourceBrand: Brand;
+  mockBrand?: MockBrand;
+  content?: DeliverableContent;
+  eager: boolean;
+}) {
+  const [ref, near] = useNearViewport<HTMLSpanElement>(eager);
+  return (
+    <span ref={ref} className="bk-variant-tile-render" aria-hidden>
+      {near ? renderTemplateDesign(template, sourceBrand, mockBrand, content) : null}
+    </span>
+  );
+});
+
 function BrandKitDrilldown({
   target,
   entry,
   sourceBrand,
   mockBrand,
+  savedContent,
   onBack,
   onPickVariant,
   onAddIcon,
   onSetGlobalIconWeight,
   iconTintOverride,
   onSetGlobalIconTint,
-  featuredIds,
-  onAddVariants,
   onAddColor,
   onDownload,
+  onUseTemplate,
+  onEditTemplate,
+  onDownloadVariant,
+  downloadOptions,
+  onSetFeatured,
 }: DrilldownProps) {
+  // Right-click menu for a variant tile — only ever populated when
+  // `onUseTemplate` is provided, so cards without it never gain a
+  // context menu they didn't have before.
+  const [tileMenu, setTileMenu] = useState<ContextMenuState | null>(null);
+  /** The header's Download menu — the same one the card and the tile use. */
+  const [dlOpen, setDlOpen] = useState(false);
+  const openTileMenu = useCallback(
+    (e: React.MouseEvent, tpl: BrandKitTemplate) => {
+      if (!onUseTemplate) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // Not every design in a wired family was retrofitted onto the
+      // content model. Handing an unbound one to Design would give the
+      // user a properties panel that accepts edits over artwork that
+      // never changes — so the actions are offered with a reason instead
+      // of a silent no-op. See `renderers/contentBinding.ts`.
+      const editable = rendererBindsContent(tpl);
+      const hint = editable ? undefined : NO_CONTENT_BINDING_REASON;
+      setTileMenu({
+        x: e.clientX,
+        y: e.clientY,
+        items: [
+          { label: 'Edit', onSelect: () => onPickVariant(tpl) },
+          {
+            label: 'Use Template',
+            onSelect: () => onUseTemplate(tpl),
+            disabled: !editable,
+            hint,
+          },
+          ...(onEditTemplate
+            ? [
+                {
+                  label: 'Edit Template',
+                  onSelect: () => onEditTemplate(tpl),
+                  disabled: !editable,
+                  hint,
+                },
+              ]
+            : []),
+        ],
+      });
+    },
+    [onUseTemplate, onEditTemplate, onPickVariant],
+  );
   // For the Icons card we re-derive templates from the live brand on
   // every render so user-added icons surface immediately. The
   // snapshot stored on `target.templates` is captured at click time
@@ -1296,6 +1946,7 @@ function BrandKitDrilldown({
   // enter/exit.
   const isIcons = target.label === 'Icons' && target.sectionKey === 'brand-assets';
   const isColors = target.label === 'Colors' && target.sectionKey === 'brand-assets';
+  const isPhotos = target.label === 'Photos' && target.sectionKey === 'brand-assets';
   const templates = useMemo(() => {
     if (isIcons && mockBrand) {
       return variantsForCard(target.sectionKey, target.label, mockBrand);
@@ -1306,26 +1957,106 @@ function BrandKitDrilldown({
       // Icons drilldown uses.
       return variantsForCard(target.sectionKey, target.label, mockBrand);
     }
-    if (featuredIds) {
-      // Filter the full library down to the curated/picked IDs in
-      // their stored order. Drives the "3 featured + picker" pattern
-      // for Stationery, Social, Web, Brand Guides, Presentations,
-      // Animations.
-      const all = target.templates ?? [];
-      return featuredIds
-        .map((id) => all.find((t) => t.id === id))
-        .filter((t): t is typeof all[number] => Boolean(t));
-    }
+    /*
+     * EVERY DESIGN THE FAMILY HAS.
+     *
+     * This used to filter the library down to three curated ids and put
+     * the other twenty-seven behind a "+" that opened a modal over the
+     * page. Ninety-four designs were on the machine and six were on the
+     * screen. A library is not a library if you have to know it is there.
+     *
+     * The wall is the library now; `featuredTemplates` still exists, and
+     * still means something — but only "which of these is the card's
+     * face", which is a question about the OVERVIEW, not about browsing.
+     */
     return target.templates ?? [];
   }, [
     isIcons,
     isColors,
-    featuredIds,
     mockBrand,
     target.sectionKey,
     target.label,
     target.templates,
   ]);
+  /**
+   * Chips + search — the same row the picker uses, so a design is found
+   * the same way wherever the wall of them is (`KitFilterRow`).
+   */
+  const filter = useKitFilter(templates, `${target.sectionKey}::${target.label}`);
+  const visible = filter.visible;
+
+  /**
+   * The ⋯ menu for one variant.
+   *
+   * Everything here acts on the design under the cursor. Before this the
+   * only per-variant route was a right-click offering two items on the few
+   * families wired to Design; the CARD's own actions silently acted on its
+   * FIRST variant instead (`.audit/OURS.md` D53).
+   *
+   * An action a family cannot honour is SHOWN AND DISABLED with the reason
+   * (spec §1), never hidden — a menu with one shape everywhere is a menu
+   * people learn once.
+   */
+  const canCopySvg = target.label === 'Logos' || target.label === 'Icons';
+  const tileActionsFor = useCallback(
+    (tpl: BrandKitTemplate): TileMenuAction[] => {
+      const out: TileMenuAction[] = [];
+      if (onUseTemplate) {
+        // Not every design in a wired family was retrofitted onto the
+        // content model; handing an unbound one to Design would give the
+        // user a properties panel over artwork that never changes.
+        const editable = rendererBindsContent(tpl);
+        const hint = editable ? undefined : NO_CONTENT_BINDING_REASON;
+        out.push({
+          label: 'Use Template',
+          onSelect: () => onUseTemplate(tpl),
+          disabledReason: hint,
+        });
+        if (onEditTemplate) {
+          out.push({
+            label: 'Edit Template',
+            onSelect: () => onEditTemplate(tpl),
+            disabledReason: hint,
+          });
+        }
+      }
+      if (onSetFeatured) {
+        out.push({
+          label: 'Set as cover',
+          onSelect: () => onSetFeatured(tpl),
+          separated: out.length > 0,
+        });
+      }
+      if (canCopySvg) {
+        out.push({
+          label: 'Copy SVG',
+          separated: out.length > 0,
+          // The tile paints the real renderer, so the vector on screen IS
+          // the vector to copy — no second export path to keep in step.
+          // A tile with no <svg> in it (an icon drawn from a webfont) has
+          // nothing to hand over, and says so rather than copying nothing.
+          onSelect: () => {
+            const svg = document
+              .querySelector(`.bk-variant-card[data-template-id="${CSS.escape(tpl.id)}"]`)
+              ?.querySelector('svg');
+            if (!svg) {
+              toast('Nothing to copy', {
+                description: `${tpl.name} is not drawn as a vector.`,
+              });
+              return;
+            }
+            navigator.clipboard
+              ?.writeText(svg.outerHTML)
+              .then(() => toast.success(`${tpl.name} SVG copied`))
+              .catch(() => toast.error('Could not copy the SVG'));
+          },
+        });
+      }
+      return out;
+    },
+    [onUseTemplate, onEditTemplate, onSetFeatured, canCopySvg],
+  );
+
   const hasTemplates = templates.length > 0;
 
   /**
@@ -1341,7 +2072,7 @@ function BrandKitDrilldown({
     if (!entry || !mockBrand) return null;
     switch (entry.view) {
       case 'strategy':
-        return <StrategyView brand={mockBrand} />;
+        return <StrategyView brand={mockBrand} sourceBrand={sourceBrand} />;
       case 'social-system':
         return <SocialSystemView brand={mockBrand} sourceBrand={sourceBrand} />;
       case 'presentation-system':
@@ -1508,28 +2239,6 @@ function BrandKitDrilldown({
               </svg>
             </button>
           )}
-          {onAddVariants && (
-            <button
-              type="button"
-              className="section-add"
-              onClick={onAddVariants}
-              aria-label={`Browse more ${target.label.toLowerCase()} variants`}
-              title="More variants"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                aria-hidden
-              >
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-            </button>
-          )}
           {isColors && onAddColor && (
             <div className="bk-drilldown-color">
               <button
@@ -1653,57 +2362,120 @@ function BrandKitDrilldown({
             </div>
           )}
           {!composed && (
-          <button
-            type="button"
-            className="section-add section-download"
-            onClick={onDownload}
-            aria-label={`Download ${entry?.label ?? target.label}`}
-            title={`Download ${entry?.label ?? target.label}`}
-          >
-            <svg
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden
+          /*
+            THE HEADER'S ⬇ USES THE SAME MENU AS EVERYTHING ELSE.
+            It was the one surface in the kit that fired a single fixed zip
+            with no menu at all (QA Q9) — on the page where the user is
+            looking at the WHOLE family, which is precisely where "as a PDF"
+            or "at this size" is worth asking. Same five rows, same words,
+            same disabled reasons as the card, the tile and the editor.
+          */
+          <div className="bk-drilldown-dl">
+            <button
+              type="button"
+              className="section-add section-download"
+              onClick={() => setDlOpen((v) => !v)}
+              aria-label={`Download ${entry?.label ?? target.label}`}
+              title={`Download ${entry?.label ?? target.label}`}
+              aria-haspopup="menu"
+              aria-expanded={dlOpen}
             >
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" y1="15" x2="12" y2="3" />
-            </svg>
-          </button>
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+            </button>
+            {dlOpen && (
+              <DownloadMenu
+                options={
+                  downloadOptions ?? [
+                    { format: 'png', label: 'For web', chip: 'PNG' },
+                    { format: 'pdf', label: 'For print', chip: 'PDF' },
+                    {
+                      format: 'svg',
+                      label: 'Vector',
+                      chip: 'SVG',
+                      secondary: true,
+                      disabledReason:
+                        'This design is drawn in the browser — it has no vector to export',
+                    },
+                    { format: 'jpg', label: 'Flattened', chip: 'JPG', secondary: true },
+                    { format: 'custom', label: 'Custom size…', chip: 'PNG', secondary: true },
+                  ]
+                }
+                anchor={{ top: 34, left: -168 }}
+                onClose={() => setDlOpen(false)}
+                onChoose={onDownload}
+              />
+            )}
+          </div>
           )}
         </div>
       </div>
+      {/* THE ROW IS PART OF THE PAGE, NOT OF THE FAMILY. Present on every
+          wall of designs, inert where there is nothing to sift — a
+          control that appears on some cards and not on others is a
+          control nobody learns is there. Composed views (Strategy, the
+          two systems, the Brand Board) have no wall to sift. */}
+      {!composed && (
+        <KitFilterRow
+          filter={filter}
+          total={templates.length}
+          noun={entry?.label ?? target.label}
+        />
+      )}
       {composed ?? (
       <div
         className="bk-drilldown-grid"
+        data-density={densityForLabel(target.label)}
         style={
-          isIcons
-            ? ({
-                ...(iconTintOverride ? { '--bk-icon-tint': iconTintOverride } : {}),
-                ...(iconBgFlip ? { '--bk-icon-bg': iconBgFlip } : {}),
-              } as CSSProperties)
-            : undefined
+          {
+            // The grid is keyed to the MATERIAL. A 48px glyph and an A4
+            // letterhead are not the same cell; `auto-fill` then decides
+            // the column count from the width it is actually given.
+            '--bk-tile-min': `${tileMinWidth(target.label)}px`,
+            ...(isIcons && iconTintOverride ? { '--bk-icon-tint': iconTintOverride } : {}),
+            ...(isIcons && iconBgFlip ? { '--bk-icon-bg': iconBgFlip } : {}),
+          } as CSSProperties
         }
       >
         {hasTemplates ? (
-          templates.map((tpl) => (
-            <figure key={tpl.id} className="bk-variant-card">
+          visible.length === 0 ? (
+            <KitFilterEmpty onClear={filter.clear} />
+          ) : (
+          visible.map((tpl, i) => (
+            <figure key={tpl.id} className="bk-variant-card" data-template-id={tpl.id}>
               <button
                 type="button"
                 className="bk-variant-tile"
+                style={{ aspectRatio: String(aspectForLabel(target.label)) }}
                 onClick={() => onPickVariant(tpl)}
+                onContextMenu={onUseTemplate ? (e) => openTileMenu(e, tpl) : undefined}
                 aria-label={`Open ${tpl.name}`}
               >
                 {sourceBrand ? (
-                  <span className="bk-variant-tile-render" aria-hidden>
-                    {renderTemplateDesign(tpl, sourceBrand, mockBrand)}
-                  </span>
+                  <VariantArtwork
+                    template={tpl}
+                    sourceBrand={sourceBrand}
+                    mockBrand={mockBrand}
+                    content={
+                      savedContent && mockBrand
+                        ? contentForTemplate(savedContent, tpl, mockBrand)
+                        : undefined
+                    }
+                    eager={i < EAGER_TILES}
+                  />
                 ) : (
                   <span
                     className="bk-variant-tile-cover"
@@ -1712,9 +2484,42 @@ function BrandKitDrilldown({
                   />
                 )}
               </button>
+              {/* A SIBLING of the tile, not a child: the tile is a <button>
+                  and a button inside a button is not a button, and the tile
+                  clips its own overflow so a menu inside it could not
+                  escape. The card holds both, and hovering either raises
+                  the pair (`.bk-variant-card:hover`). */}
+              <TileActions
+                name={tpl.name}
+                downloadOptions={downloadOptions}
+                onDownload={
+                  onDownloadVariant ? (choice) => onDownloadVariant(tpl, choice) : undefined
+                }
+                onEdit={() => onPickVariant(tpl)}
+                actions={tileActionsFor(tpl)}
+              />
               <figcaption className="bk-variant-label">{tpl.name}</figcaption>
             </figure>
           ))
+          )
+        ) : isPhotos && mockBrand ? (
+          /* A brand with no photography. The generic fallback below paints
+             TWELVE tiles of the card's own stock cover — which is exactly
+             the "twelve identical photographs" defect, and it lies twice:
+             the pictures are not the brand's, and there are not twelve of
+             them. The photo renderer's first tile says so in words instead
+             (`PhotoEmptyTile`), and it is the same tile the drilldown shows
+             once real photography arrives. */
+          <figure className="bk-variant-card">
+            <div
+              className="bk-variant-tile bk-variant-tile--static"
+              style={{ aspectRatio: String(aspectForLabel(target.label)) }}
+            >
+              <span className="bk-variant-tile-render" aria-hidden>
+                <BrandAssetPhotoRenderer brand={mockBrand} templateIndex={0} />
+              </span>
+            </div>
+          </figure>
         ) : isIcons && onAddIcon ? (
           // Icons drilldown empty state — the brand has no icons yet,
           // so the placeholder grid would just be 12 misleading boxes.
@@ -1741,6 +2546,7 @@ function BrandKitDrilldown({
                 <button
                   type="button"
                   className="bk-variant-tile"
+                style={{ aspectRatio: String(aspectForLabel(target.label)) }}
                   onClick={() => onPickVariant()}
                   aria-label={`Open ${label}`}
                 >
@@ -1756,6 +2562,14 @@ function BrandKitDrilldown({
           })
         )}
       </div>
+      )}
+      {tileMenu && (
+        <ContextMenu
+          x={tileMenu.x}
+          y={tileMenu.y}
+          items={tileMenu.items}
+          onClose={() => setTileMenu(null)}
+        />
       )}
     </div>
   );

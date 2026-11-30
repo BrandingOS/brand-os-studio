@@ -13,12 +13,13 @@ import {
 import '@/shared/styles/workspace.css';
 import './brandCardMenu.css';
 import { DsButton, DsConfirmDialog, DsInput, DsModal } from '@/shared/ds';
-import { AssetSourcePopover, type AssetSource } from '@/shared/upload/AssetSourcePopover';
-import { useAssetUpload } from '@/shared/assets/useAssetUpload';
 import { useBrandStore } from '@/shared/store/brandStore';
-import { mergeWorkspaceCard, resolveBrandCover } from '@/shared/brand/workspaceCard';
-import { variantsInPriorityOrder } from '@/shared/brand/logoOnBackground';
-import { logoRoleLabel } from '@/shared/brand/logoRoles';
+import {
+  mergeWorkspaceCard,
+  useBrandCardFace,
+  useBrandCardPairings,
+} from '@/shared/brand/workspaceCard';
+import { CardCoverPopover, type CoverChange } from './CardCoverPopover';
 import { useProjectRename } from './useProjectRename';
 import type { Brand } from '@/shared/types/brand';
 
@@ -52,17 +53,19 @@ const CoverIcon = () => (
     <path d="m21 15-5-5L5 21" />
   </svg>
 );
-const LogoIcon = () => (
+const CheckIcon = () => (
   <svg {...iconProps}>
-    <circle cx="12" cy="12" r="9" />
-    <path d="M12 3a9 9 0 0 0 0 18" fill="currentColor" stroke="none" />
+    <path d="M20 6 9 17l-5-5" />
   </svg>
 );
-const CoverOffIcon = () => (
+/* Two arrows crossing — the universal shuffle. */
+const ShuffleIcon = () => (
   <svg {...iconProps}>
-    <rect x="3" y="3" width="18" height="18" rx="2" />
-    <path d="m3 21 7-7 4 4" />
-    <path d="m21 3-18 18" />
+    <path d="M16 3h5v5" />
+    <path d="M4 20 21 3" />
+    <path d="M21 16v5h-5" />
+    <path d="M15 15l6 6" />
+    <path d="M4 4l5 5" />
   </svg>
 );
 const ShareIcon = () => (
@@ -94,62 +97,6 @@ const MoreIcon = () => (
     <circle cx="19" cy="12" r="1.2" fill="currentColor" stroke="none" />
   </svg>
 );
-
-/**
- * The cover picker, mounted only while it is open.
- *
- * `useAssetUpload` resolves the assets service at render, so keeping it in the
- * menu would make every card on the dashboard require a booted container and
- * instantiate an uploader it will almost never use. Nobody picks a cover for
- * twenty brands at once; they pick one for one.
- */
-function CardCoverPicker({
-  brandId,
-  placement,
-  onPick,
-  onClose,
-}: {
-  brandId: string;
-  placement: 'corner' | 'end';
-  /** Receives the LIBRARY id — the cover's identity, whichever source it came from. */
-  onPick: (assetId: string) => void | Promise<void>;
-  onClose: () => void;
-}) {
-  const { upload } = useAssetUpload(brandId);
-
-  const handle = async (source: AssetSource) => {
-    if (source.kind === 'asset') {
-      await onPick(source.asset.id);
-      return;
-    }
-    const asset = await upload(source.file, { kind: 'image', silent: true });
-    // A failed upload has already said why; there is nothing to set.
-    if (asset) await onPick(asset.id);
-    else onClose();
-  };
-
-  return (
-    <AssetSourcePopover
-      brandId={brandId}
-      open
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
-      align="end"
-      // Opened from the MENU, so its trigger is an anchor with no appearance of
-      // its own — the popover still needs somewhere on the card to point.
-      trigger={
-        <span
-          className={
-            placement === 'end' ? 'bcm-cover-anchor bcm-cover-anchor--end' : 'bcm-cover-anchor'
-          }
-          aria-hidden="true"
-        />
-      }
-      onPick={(source) => void handle(source)}
-    />
-  );
-}
 
 interface Props {
   brand: Brand;
@@ -203,6 +150,8 @@ export function BrandCardMenu({
 }: Props) {
   const navigate = useNavigate();
   const updateBrand = useBrandStore((s) => s.update);
+  /** The tail of the card's own writes, so each one reads what the last left. */
+  const cardWrites = useRef<Promise<unknown>>(Promise.resolve());
   const deleteBrand = useBrandStore((s) => s.delete);
 
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
@@ -215,17 +164,28 @@ export function BrandCardMenu({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   const { label, rename } = useProjectRename(brand);
-  const hasCover = Boolean(resolveBrandCover(brand));
-  const variants = variantsInPriorityOrder(brand);
-  const forcedRole = brand.workspaceCard?.logoRole;
+  /** Every logo-on-colour this brand can wear and be seen in, best first. */
+  const pairings = useBrandCardPairings(brand);
+  // The MEASURED face, so "where am I in that list" is asked of the same
+  // numbers the list was built from. The unmeasured guess can name a different
+  // logo, and the search would then miss and always restart from the head.
+  const face = useBrandCardFace(brand);
 
-  const setLogoRole = async (role: string | undefined) => {
+  /**
+   * One half of the cover, applied at once and leaving the other half alone.
+   *
+   * A cover is a logo on a colour, so any pick here also clears a full-bleed
+   * photo: the photo IS the card while it is set, and a choice that changed
+   * nothing visible would look broken. The picture itself stays in Brand
+   * Assets — this is a decision about the card, not about the brand's
+   * material.
+   */
+  const applyCoverChange = async (change: CoverChange) => {
     setBusy(true);
     try {
-      await saveCard({ logoRole: role });
-      toast.success(role ? `Showing the ${logoRoleLabel(role as never)}` : 'Logo chosen automatically');
+      await saveCard({ ...change, coverAssetId: undefined, coverUrl: undefined });
     } catch (err) {
-      toast.error('Could not change the logo', {
+      toast.error('Could not change the cover', {
         description: err instanceof Error ? err.message : 'Please try again.',
       });
     } finally {
@@ -241,10 +201,47 @@ export function BrandCardMenu({
   }, []);
 
   /** One write path for every card change, so they all merge and clear alike. */
-  const saveCard = async (change: Parameters<typeof mergeWorkspaceCard>[1]) => {
-    await updateBrand(brand.id, {
-      workspaceCard: mergeWorkspaceCard(brand.workspaceCard, change),
-    });
+  /**
+   * Read-modify-WRITE — and both halves of that are load-bearing here.
+   *
+   * The cover picker applies each pick as it is made, so the logo and the
+   * ground arrive as two writes a moment apart. Merging into the `brand` this
+   * render closed over builds the second patch from the state before the
+   * first, which silently undoes it; so the read is taken live from the store.
+   * And a live read is only worth taking after the previous write has landed,
+   * so the writes are queued rather than fired together.
+   */
+  const saveCard = (change: Parameters<typeof mergeWorkspaceCard>[1]) => {
+    const next = cardWrites.current
+      .catch(() => {})
+      .then(() => {
+        const live = useBrandStore.getState().list.find((b) => b.id === brand.id) ?? brand;
+        return updateBrand(brand.id, {
+          workspaceCard: mergeWorkspaceCard(live.workspaceCard, change),
+        });
+      });
+    cardWrites.current = next;
+    return next;
+  };
+
+  /**
+   * The next pairing that reads, wrapping at the end.
+   *
+   * It starts from what the card is SHOWING rather than from what it has
+   * stored: a card that has never been touched stores nothing, and beginning at
+   * the head of the list would then apply the answer already on screen — one
+   * press that visibly does nothing, on the one control whose whole promise is
+   * that pressing it changes something.
+   */
+  const shuffleCover = async () => {
+    if (pairings.length === 0) return;
+    const at = pairings.findIndex(
+      (p) =>
+        p.logoUrl === face.logoUrl &&
+        p.coverBackground.toLowerCase() === face.background.toLowerCase(),
+    );
+    const next = pairings[(at + 1) % pairings.length];
+    await applyCoverChange({ logoRole: next.logoRole, coverBackground: next.coverBackground });
   };
 
   // Same write the card's own name field performs — one behaviour, two ways in.
@@ -252,40 +249,6 @@ export function BrandCardMenu({
     setBusy(true);
     try {
       if (await rename(draftName)) setRenaming(false);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const applyCover = async (assetId: string) => {
-    setCoverOpen(false);
-    setBusy(true);
-    try {
-      // The Library id is the cover's identity. The url the picker happens to be
-      // holding is a snapshot; storing it would leave the card pointing at bytes
-      // the brand can replace or delete out from under it.
-      await saveCard({ coverAssetId: assetId, coverUrl: undefined });
-      toast.success('Cover updated');
-    } catch (err) {
-      toast.error('Could not set the cover', {
-        description: err instanceof Error ? err.message : 'Please try again.',
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const removeCover = async () => {
-    setBusy(true);
-    try {
-      // The picture itself stays in Brand Assets — removing a cover is a
-      // decision about this card, not about the brand's material.
-      await saveCard({ coverAssetId: undefined, coverUrl: undefined });
-      toast.success('Cover removed');
-    } catch (err) {
-      toast.error('Could not remove the cover', {
-        description: err instanceof Error ? err.message : 'Please try again.',
-      });
     } finally {
       setBusy(false);
     }
@@ -317,6 +280,19 @@ export function BrandCardMenu({
   };
 
   const items = (): ContextMenuItem[] => [
+    // The way IN to selecting. The checkbox no longer appears on hover — a
+    // control that shows up under the pointer on every card is noise on a page
+    // people mostly come to to open one brand — so the menu is where the mode
+    // is entered, and every other card's checkbox appears once it is.
+    ...(selectable
+      ? [
+          {
+            label: selected ? 'Deselect' : 'Select',
+            icon: <CheckIcon />,
+            onSelect: () => onToggleSelect?.({ shift: false, meta: false }),
+          } as ContextMenuItem,
+        ]
+      : []),
     {
       label: 'Rename project',
       icon: <RenameIcon />,
@@ -325,38 +301,28 @@ export function BrandCardMenu({
         setRenaming(true);
       },
     },
+    // The card picks its logo AND its ground by measuring the artwork, and gets
+    // it right most of the time — but "by default" has to mean there is a way to
+    // overrule it, and overruling only half of it never worked.
     {
-      label: hasCover ? 'Change cover' : 'Choose cover',
+      label: 'Change cover',
       icon: <CoverIcon />,
       onSelect: () => setCoverOpen(true),
+      // ON the same row, not under it: shuffling IS changing the cover — the
+      // same decision, taken for you — so it belongs to that item rather than
+      // beside it in the list of everything else a project can do. It keeps
+      // the menu up, because one press is rarely the answer. One offer is not
+      // a choice, so with nothing to step to there is no button at all.
+      action:
+        pairings.length > 1
+          ? {
+              label: 'Shuffle cover',
+              icon: <ShuffleIcon />,
+              keepOpen: true,
+              onSelect: () => void shuffleCover(),
+            }
+          : undefined,
     },
-    // The card picks its own variant, and gets it right by measuring the
-    // artwork — but "by default" has to mean there is a way to overrule it.
-    ...(variants.length > 1
-      ? [
-          {
-            label: 'Logo on this card',
-            icon: <LogoIcon />,
-            // Ignored for a submenu — the type requires it all the same.
-            onSelect: () => {},
-            children: [
-              {
-                label: 'Automatic',
-                disabled: !forcedRole,
-                onSelect: () => void setLogoRole(undefined),
-              },
-              ...variants.map((v) => ({
-                label: logoRoleLabel(v.role),
-                disabled: forcedRole === v.role,
-                onSelect: () => void setLogoRole(v.role),
-              })),
-            ],
-          },
-        ]
-      : []),
-    ...(hasCover
-      ? [{ label: 'Remove cover', icon: <CoverOffIcon />, onSelect: () => void removeCover() }]
-      : []),
     { label: 'Edit brand', icon: <EditIcon />, onSelect: () => navigate(editUrl) },
     {
       label: 'Share',
@@ -448,10 +414,10 @@ export function BrandCardMenu({
       </button>
 
       {coverOpen && (
-        <CardCoverPicker
-          brandId={brand.id}
+        <CardCoverPopover
+          brand={brand}
           placement={placement}
-          onPick={(assetId) => applyCover(assetId)}
+          onChange={(change) => applyCoverChange(change)}
           onClose={() => setCoverOpen(false)}
         />
       )}

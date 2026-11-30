@@ -5,29 +5,60 @@ import { useBrandStore } from '@/shared/store/brandStore';
 import { useService } from '@/core';
 import { SERVICE_KEYS, type IAssetsService } from '@/core/types/services';
 import { useBentoStore } from './store';
+import { WorkspaceShell } from '@/shared/layouts/WorkspaceShell';
 import { BentoCanvas, type BentoCanvasHandle } from './components/BentoCanvas';
-import { BentoTopBar } from './components/BentoTopBar';
+import { BentoActions } from './components/BentoActions';
 import { TemplateRail } from './components/TemplateRail';
-import { TileInspector } from './components/TileInspector';
+import { BentoInspector } from './components/BentoInspector';
+import { BentoExportDialog, type BentoExportOptions } from './components/BentoExportDialog';
 import { ImageUploadPrompt, type PendingUpload } from './components/ImageUploadPrompt';
 import { MediaPicker, type MediaPickResult } from './components/MediaPicker';
 import { resolveSize } from './sizes';
 import { fetchPhotoAsDataUrl, type StockPhoto } from './lib/stockPhotos';
+import './bento.css';
 
 interface Props {
   brand: Brand | null | undefined;
-  /** Back-link destination. */
-  backTo: string;
-  /** Optional extra content on left of topbar (e.g. brand picker in standalone). */
+  /**
+   * A control belonging to the page rather than the document — the brand
+   * source picker on the standalone route. It sits in the page header beside
+   * the title, not in the shell's action row, because it selects what the
+   * page is ABOUT rather than doing something to the document.
+   */
   extraLeft?: React.ReactNode;
 }
 
 /**
- * Shared bento editor — used by both the brand-scope page and the
- * standalone /tools/bento page. When `brand` is null, the editor still
- * renders with neutral defaults and disables brand-only actions.
+ * Bento, as a page of BrandingOS.
+ *
+ * ── What this replaced ───────────────────────────────────────────────────
+ *
+ * A `position: fixed; inset: 0` root that covered the application: no
+ * BrandingOS top bar, no section nav, no brand switcher, no theme control, and
+ * three rows of chrome Bento drew for itself (`EditorChrome`, a document
+ * toolbar, and the rail's own header). It was a separate application that
+ * happened to share a URL space, and the only way back to the brand was a link
+ * it drew itself.
+ *
+ * It is now an ordinary Studio page: `WorkspaceShell` supplies the real top
+ * bar and the five-section nav, the page contributes its ACTIONS to that bar,
+ * and the workspace below is the app-shell grid the Guideline builder
+ * established — a pinned rail and a pinned panel either side of the one thing
+ * that scrolls.
+ *
+ * ── Why the theme scope disappeared from here ────────────────────────────
+ *
+ * It did not; it moved up. `WorkspaceShell` owns `data-workspace` +
+ * `data-theme` for every Studio page, and setting them again here would be a
+ * second writer of the one theme choice. The editor's own rules still resolve
+ * because they are still inside that scope — one level further out than
+ * before.
+ *
+ * Used by both the brand-scope page and the standalone /tools/bento page. When
+ * `brand` is null the page still renders, with neutral defaults, and the
+ * brand-only actions are disabled.
  */
-export function BentoEditor({ brand, backTo, extraLeft }: Props) {
+export function BentoEditor({ brand, extraLeft }: Props) {
   const design = useBentoStore((s) => s.design);
   const selectedTileId = useBentoStore((s) => s.selectedTileId);
   const setTemplate = useBentoStore((s) => s.setTemplate);
@@ -44,6 +75,8 @@ export function BentoEditor({ brand, backTo, extraLeft }: Props) {
 
   const [pending, setPending] = useState<PendingUpload | null>(null);
   const [mediaOpen, setMediaOpen] = useState<{ tileId: string | null } | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   // Init on brand change.
   useEffect(() => {
@@ -181,34 +214,56 @@ export function BentoEditor({ brand, backTo, extraLeft }: Props) {
   }, [pending, brand, updateTile, assets]);
 
   // ─── Export ──────────────────────────────────────────────────────────
-  const handleExport = useCallback(async () => {
+  /*
+   * The dialog decides WHAT; this renders it.
+   *
+   * `scale` multiplies html2canvas's own scale rather than the width/height it
+   * is given: the artboard's pixel geometry is authored against the preset
+   * size, so doubling the box would re-lay-out the grid at 2160px and change
+   * the composition. Doubling the SCALE draws the same composition with four
+   * times the pixels, which is what "2×" means everywhere else in the product.
+   *
+   * A transparent export passes `null` as the background — html2canvas's own
+   * way of saying "paint nothing" — and the artboard's own ground has to come
+   * off with it, or the tiles sit on the colour the canvas was showing.
+   */
+  const handleExport = useCallback(async ({ format, scale, transparent }: BentoExportOptions) => {
     const el = canvasRef.current?.getExportElement();
     if (!el) { toast.error('Canvas not ready'); return; }
+    const wantsAlpha = transparent && format === 'png';
+    const restore = el.style.background;
+    setExporting(true);
     try {
-      toast.loading('Exporting PNG…', { id: 'export' });
+      toast.loading(`Exporting ${format.toUpperCase()}…`, { id: 'export' });
       const { default: html2canvas } = await import('html2canvas');
       const { width, height } = resolveSize(design.sizeId, design.customSize);
+      if (wantsAlpha) el.style.background = 'transparent';
       const canvas = await html2canvas(el, {
-        backgroundColor: design.backgroundColor,
+        backgroundColor: wantsAlpha ? null : design.backgroundColor,
         width,
         height,
         windowWidth: width,
         windowHeight: height,
-        scale: 1,
+        scale,
         useCORS: true,
       });
+      const mime = format === 'png' ? 'image/png' : 'image/jpeg';
       const blob: Blob = await new Promise((resolve) =>
-        canvas.toBlob((b) => resolve(b!), 'image/png'),
+        canvas.toBlob((b) => resolve(b!), mime, format === 'jpg' ? 0.92 : undefined),
       );
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `bento-${(brand?.slug ?? 'design')}-${design.sizeId}-${Date.now()}.png`;
+      a.download = `bento-${(brand?.slug ?? 'design')}-${design.sizeId}-${Date.now()}.${format}`;
       a.click();
       URL.revokeObjectURL(a.href);
-      toast.success('PNG exported', { id: 'export' });
+      toast.success(`${format.toUpperCase()} exported`, { id: 'export' });
+      setExportOpen(false);
     } catch (err) {
       console.error(err);
       toast.error('Export failed', { id: 'export' });
+    } finally {
+      if (wantsAlpha) el.style.background = restore;
+      setExporting(false);
     }
   }, [design.sizeId, design.customSize, design.backgroundColor, brand]);
 
@@ -220,34 +275,62 @@ export function BentoEditor({ brand, backTo, extraLeft }: Props) {
   }, [brand]);
 
   const selectedTile = design.tiles.find((t) => t.id === selectedTileId) ?? null;
+  const { width, height, name: sizeName } = resolveSize(design.sizeId, design.customSize);
 
   return (
-    <div className="fixed inset-0 bg-background flex flex-col overflow-hidden">
-      <BentoTopBar
-        brand={brand}
-        backTo={backTo}
-        onShuffle={(mode) => shuffle(brand ?? null, mode)}
-        onExport={handleExport}
-        onSave={brand ? handleSave : undefined}
-        canSave={!!brand}
-        onOpenMedia={() => setMediaOpen({ tileId: null })}
-        extraLeft={extraLeft}
-      />
-      <div className="flex-1 min-h-0 flex">
-        <TemplateRail selectedId={design.templateId} onSelect={(id) => setTemplate(id, brand ?? null)} />
-        <BentoCanvas
-          ref={canvasRef}
-          design={design}
-          brand={brand}
-          selectedTileId={selectedTileId}
-          onSelectTile={selectTile}
-          onImageDropped={handleImageDropped}
+    <WorkspaceShell
+      rightActions={
+        <BentoActions
+          onShuffle={(mode) => shuffle(brand ?? null, mode)}
+          onExport={() => setExportOpen(true)}
+          onSave={brand ? handleSave : undefined}
+          canSave={!!brand}
+          onOpenMedia={() => setMediaOpen({ tileId: null })}
         />
-        <TileInspector
-          tile={selectedTile}
-          brand={brand}
-          onOpenMedia={(tileId) => setMediaOpen({ tileId: tileId || null })}
-        />
+      }
+    >
+      <div className="bento-shell">
+        {/*
+          The page header. Slim on purpose: this is an app shell, and every
+          pixel it takes comes off the canvas. It carries what a header is for
+          — what this page is, and one line on what it does — and nothing else.
+          The actions are in the shell's bar above, which is where every other
+          tool in the product puts them.
+        */}
+        <header className="bento-head">
+          <div className="bento-head-titles">
+            <h1 className="bento-title">Bento</h1>
+            <p className="bento-lede">
+              Compose a bento-grid graphic from {brand ? brand.name : 'a brand'}&rsquo;s logo,
+              colours, type and photos, then export it as a PNG.
+            </p>
+          </div>
+          {extraLeft && <div className="bento-head-aside">{extraLeft}</div>}
+          <p className="bento-head-meta">
+            {sizeName} · {width}&times;{height}
+          </p>
+        </header>
+
+        <div className="bento-work">
+          <TemplateRail
+            brandName={brand?.name ?? 'No brand'}
+            selectedId={design.templateId}
+            onSelect={(id) => setTemplate(id, brand ?? null)}
+          />
+          <BentoCanvas
+            ref={canvasRef}
+            design={design}
+            brand={brand}
+            selectedTileId={selectedTileId}
+            onSelectTile={selectTile}
+            onImageDropped={handleImageDropped}
+          />
+          <BentoInspector
+            tile={selectedTile}
+            brand={brand}
+            onOpenMedia={(tileId) => setMediaOpen({ tileId: tileId || null })}
+          />
+        </div>
       </div>
 
       <ImageUploadPrompt
@@ -257,6 +340,15 @@ export function BentoEditor({ brand, backTo, extraLeft }: Props) {
         brandSaveDisabled={!brand}
       />
 
+      <BentoExportDialog
+        open={exportOpen}
+        design={design}
+        brandName={brand?.name}
+        busy={exporting}
+        onClose={() => setExportOpen(false)}
+        onExport={(options) => void handleExport(options)}
+      />
+
       <MediaPicker
         open={!!mediaOpen}
         onClose={() => setMediaOpen(null)}
@@ -264,7 +356,6 @@ export function BentoEditor({ brand, backTo, extraLeft }: Props) {
         defaultQuery={brand?.name ?? brand?.tone}
         onPick={(result) => void handleMediaPick(mediaOpen?.tileId ?? null, result)}
       />
-    </div>
+    </WorkspaceShell>
   );
 }
-

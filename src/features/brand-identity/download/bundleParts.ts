@@ -98,8 +98,8 @@ export function resolveDeps(over: Partial<BundleDeps> = {}): BundleDeps {
     listIcons:
       over.listIcons ??
       (async (brand) => {
-        const { suggestIconsForBrandRecord } = await import('@/features/brand-kit/data/suggestIcons');
-        return suggestIconsForBrandRecord(brand);
+        const { brandIconSet } = await import('@/features/brand-kit/data/suggestIcons');
+        return brandIconSet(brand);
       }),
     fetchFontPackage: over.fetchFontPackage ?? fetchGoogleFontPackage,
     // The one objectURL-plus-anchor the rest of the product downloads through.

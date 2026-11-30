@@ -14,6 +14,7 @@ import { TILE_ID_BY_ROLE } from '../data/logoBoard';
 import { LinkCard } from '@/shared/brand/LinkCard';
 import type { SitePreview } from '@/shared/brand/sitePreview';
 import type { LogoRole } from '@/shared/types/brandAssets';
+import { LogoRoleChip } from './LogoRoleChip';
 
 type ColorGroupKey = 'core' | 'accent' | 'grey';
 
@@ -551,6 +552,8 @@ type Props = {
   onDownloadLogo?: (logo: MockBrand['logos'][number]) => void;
   /** Reassign a logo to another role (primary / wordmark / mark / …). */
   onChangeLogoRole?: (id: string, roleId: string) => void;
+  /** Give a variant a name of the user's own (persisted on the logo ref). */
+  onRenameLogo?: (id: string, label: string) => void;
   /** Promote a variant to Primary. The two tiles trade roles. */
   onSetPrimaryLogo?: (id: string) => void;
   /** Open the "which variant is this?" flow. */
@@ -585,6 +588,14 @@ type Props = {
   /** Rename the brand. A rename regenerates the slug server-side, so the
    *  caller is responsible for following the URL. */
   onChangeName?: (name: string) => void;
+  /**
+   * Rendered in the Brand Strategy section's header, beside the + button.
+   *
+   * A slot rather than a callback because what goes there is a control the
+   * page owns (the Build-with-AI entry point); the board only knows where it
+   * belongs.
+   */
+  strategyActions?: React.ReactNode;
   /** The brand's slogan — the same value the Brand Strategy card edits. */
   onChangeSlogan?: (slogan: string) => void;
   /** Per-section download handler. Omit to hide all download buttons. */
@@ -608,6 +619,7 @@ export function SetupBoard({
   onReplaceLogo,
   onDownloadLogo,
   onChangeLogoRole,
+  onRenameLogo,
   onSetPrimaryLogo,
   onAddLogoVariant,
   onPreviewLogo,
@@ -627,6 +639,7 @@ export function SetupBoard({
   canAddWebsite = true,
   onEditAbout,
   onEditStrategy,
+  strategyActions,
   onDeleteLink,
   onOpenLink,
   onDeleteAbout,
@@ -1288,19 +1301,16 @@ export function SetupBoard({
                 dangerouslySetInnerHTML={{ __html: logo.svg }}
                 style={{ display: 'block', width: '100%', height: '100%' }}
               />
-              {/* The role chip opens the same menu as a right-click on the
-                  tile — it is the visible way in to what right-click hides.
-                  Anchored on the TILE, so the tile lifts exactly as it does
-                  for a right-click, and the click never reaches the tile's
-                  own preview. */}
-              <span
-                className="logo-tile-name is-menu"
-                onClick={(e) =>
-                  openLogoMenu(e, logo, (e.currentTarget as HTMLElement).closest<HTMLElement>('.logo-tile'))
-                }
-              >
-                {logo.label}
-              </span>
+              {onChangeLogoRole ? (
+                <LogoRoleChip
+                  label={logo.label}
+                  currentId={logo.id}
+                  onPick={(roleId) => onChangeLogoRole(logo.id, roleId)}
+                  onRename={onRenameLogo ? (label) => onRenameLogo(logo.id, label) : undefined}
+                />
+              ) : (
+                <span className="logo-tile-name">{logo.label}</span>
+              )}
               {(onDeleteLogo || onReplaceLogo) && (
                 <div className="logo-tile-actions">
                   {onReplaceLogo && (
@@ -1606,6 +1616,7 @@ export function SetupBoard({
         spec={`${answeredStrategy.length} of ${STRATEGY_CARDS.length} answered`}
         onEdit={() => onEdit('voice')}
         onExport={exportFor('voice')}
+        addSlot={strategyActions}
       >
         {(() => {
           const filled = brand.about.filter((a) => a.content.trim().length > 0);

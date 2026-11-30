@@ -31,6 +31,7 @@ const BrandPreviewPage = lazy(() => import("./pages/onboarding/preview"));
 // src/features/onboarding/ and are consumed here.
 const OnboardBrandPage = lazy(() => import("./pages/onboard-brand"));
 const OnboardBrandCreatePage = lazy(() => import("./pages/onboard-brand/create"));
+const OnboardBrandLogoPage = lazy(() => import("./pages/onboard-brand/logo"));
 // v2 brand-scoped tabs — the 5 tabs always live inside a brand under /b/:slug/*.
 // See docs/ux-v2/PLAN.md for the full restructure plan.
 const BrandSetupPageV2 = lazy(() => import("./pages/b/[slug]/setup"));
@@ -46,7 +47,6 @@ const BrandTemplatesStudioPage = lazy(() => import("./pages/b/[slug]/templates")
 // pages, wrapping the same components in WorkspaceShell. Legacy /a/:slug
 // pages stay mounted untouched for Classic-preference users.
 const StudioIdentityPage = lazy(() => import("./pages/b/[slug]/identity"));
-const StudioContentPage = lazy(() => import("./pages/b/[slug]/content"));
 const StudioFoldersPage = lazy(() => import("./pages/b/[slug]/folders"));
 const StudioSharePage = lazy(() => import("./pages/b/[slug]/share"));
 const StudioSettingsPage = lazy(() => import("./pages/b/[slug]/settings"));
@@ -71,6 +71,11 @@ const DevArchitecturePage = import.meta.env.DEV
 const ChroniclePreviewPage = lazy(() => import("./pages/_dev/chronicle"));
 // DS v1 component showcase (self-gated on import.meta.env.DEV or ?dev=1).
 const DevDesignSystemPage = lazy(() => import("./pages/_dev/design-system"));
+// Website Brand Import — Gate 2 visual prototype (disposable; fixtures only).
+// The DEV ternary is load-bearing: guarding only the <Route> still emits the chunk.
+const DevWebsiteImportPage = import.meta.env.DEV
+  ? lazy(() => import("./pages/_dev/website-import"))
+  : null;
 // Guideline editor component lab (self-gated on import.meta.env.DEV or ?dev=1).
 const DevGuidelineEditorPage = lazy(() => import("./pages/_dev/guideline-editor"));
 const DevElementsPage = lazy(() => import("./pages/_dev/elements"));
@@ -91,12 +96,12 @@ const CaseStudyPage = lazy(() => import("./features/case-study-deck/pages/CaseSt
 const CaseStudySlideEditorPage = lazy(() => import("./features/case-study-deck/pages/CaseStudySlideEditorPage"));
 const PitchDeckPage = lazy(() => import("./features/pitch-deck/pages/PitchDeckPage"));
 const DeckV2Page = lazy(() => import("./shared/presentation/v2/components/DeckV2Page"));
-const SocialMediaPage = lazy(() => import("./pages/dashboard/brand/[slug]/social-media"));
 const GuidelinesHubPage = lazy(() => import("./pages/dashboard/brand/[slug]/guidelines"));
-const CanvasGuidelinesPage = lazy(() => import("./pages/dashboard/brand/[slug]/guidelines/canvas"));
 const AccountSettingsPage = lazy(() => import("./pages/settings/account"));
 const PreferencesSettingsPage = lazy(() => import("./pages/settings/preferences"));
 const PlansPage = lazy(() => import("./pages/settings/plans"));
+const MembersSettingsPage = lazy(() => import("./pages/settings/members"));
+const InvitePage = lazy(() => import("./pages/invite/[token]"));
 const BrandDetailPage = lazy(() => import("./pages/brand/[slug]"));
 const BrandShowcasePage = lazy(() => import("./pages/brand/[slug]/showcase"));
 const ResetPasswordPage = lazy(() => import("./pages/auth/reset-password"));
@@ -137,15 +142,12 @@ const DesignLaunchpadPage = lazy(() => import("./pages/dashboard/brand/[slug]/de
 const BrandDesignEditorPage = lazy(
   () => import("./pages/dashboard/brand/[slug]/design/[designSlug]"),
 );
-const ContentHubPage = lazy(() => import("./pages/dashboard/brand/[slug]/content"));
 const FeaturesIndexPage = lazy(() => import("./pages/dashboard/features"));
 const BrandBentoPage = lazy(() => import("./pages/dashboard/brand/[slug]/bento"));
 const StandaloneBentoPage = lazy(() => import("./pages/dashboard/tools/bento"));
 const PublicBentoPage = lazy(() => import("./pages/brand/[slug]/bento/[bentoId]"));
 const ConsistencyStudioPage = lazy(() => import("./pages/dashboard/brand/[slug]/studio"));
 const BrandBoardPage = lazy(() => import("./features/brand-board/BrandBoardPage"));
-
-const DesignEditorPage = lazy(() => import('./pages/editor/design'));
 // Tools platform — public + in-app routes for the Tools suite. Lazy-loaded
 // because the variant-studio bundle pulls in jspdf/jszip and isn't needed
 // on the main dashboard path.
@@ -160,6 +162,7 @@ const InAppTypescalePage = lazy(() => import('./pages/dashboard/brand/[slug]/too
 const StandaloneMockupStudioPage = lazy(
   () => import('./features/mockup-studio/modes/standalone/StandaloneMockupStudioPage'),
 );
+const PublicStudio3dPage = lazy(() => import('./pages/tools/3d-logo-studio'));
 const BrandMockupStudioPage = lazy(
   () => import('./features/mockup-studio/modes/brand-aware/BrandMockupStudioPage'),
 );
@@ -260,7 +263,7 @@ function GuidelineTemplateRedirect() {
  *
  * Day-1 migrated Studio sections: setup, brand-kit, guideline, design, tools
  * (plus the unified-editor, fullscreen surfaces, and Studio launchpad). Any
- * other path under /b/:slug — e.g. /b/:slug/identity, /b/:slug/content — is
+ * other path under /b/:slug — e.g. /b/:slug/identity — is
  * not yet ported to a Studio shell. Per Concern 1 decision (1b: graceful
  * redirect map), bounce to the Classic equivalent until Phase B ports it.
  *
@@ -399,6 +402,14 @@ const App = () => (
               <OnboardBrandCreatePage />
             </ProtectedRoute>
           } />
+          {/* Start From Logo — the owner brings only a mark; the product
+              builds the identity around it. Static, so it ranks above
+              `/onboard-brand/:slug` like `/create` does. */}
+          <Route path="/onboard-brand/logo" element={
+            <ProtectedRoute>
+              <OnboardBrandLogoPage />
+            </ProtectedRoute>
+          } />
           {/* Review + resume. The slug names a brand that already exists, so
               this URL is genuinely restorable — unlike the pre-brand steps,
               which hold nothing durable. React Router ranks the static
@@ -475,6 +486,11 @@ const App = () => (
 
           {/* ─── Studio (/b/:slug/*) ─────────────────────────────────── */}
 
+          {/* /b and /b/ name no brand at all, so there is nothing to
+              show — send the user to their projects rather than a 404.
+              (v6 matches the trailing slash against this same path.) */}
+          <Route path="/b" element={<Navigate to="/dashboard" replace />} />
+
           {/* Studio launchpad uses BrandRouteLayout (AppRail). Other
               Cosmos sections render their own WorkspaceShell so
               they live as flat sibling routes below. */}
@@ -537,9 +553,6 @@ const App = () => (
           <Route path="/b/:slug/identity" element={
             <ProtectedRoute><StudioIdentityPage /></ProtectedRoute>
           } />
-          <Route path="/b/:slug/content" element={
-            <ProtectedRoute><StudioContentPage /></ProtectedRoute>
-          } />
           <Route path="/b/:slug/folders" element={
             <ProtectedRoute><StudioFoldersPage /></ProtectedRoute>
           } />
@@ -568,9 +581,6 @@ const App = () => (
           <Route path="/b/:slug/design/:designSlug" element={
             <ProtectedRoute><BrandDesignEditorPage /></ProtectedRoute>
           } />
-          <Route path="/b/:slug/social-media" element={
-            <ProtectedRoute><SocialMediaPage /></ProtectedRoute>
-          } />
           <Route path="/b/:slug/presentations" element={
             <ProtectedRoute><PresentationsPage /></ProtectedRoute>
           } />
@@ -592,9 +602,6 @@ const App = () => (
           <Route path="/b/:slug/brand-guides" element={<BrandGuidesToGuidelineRedirect />} />
           <Route path="/b/:slug/logo-presentation" element={
             <ProtectedRoute><LogoPresentationPage /></ProtectedRoute>
-          } />
-          <Route path="/b/:slug/guidelines/canvas" element={
-            <ProtectedRoute><CanvasGuidelinesPage /></ProtectedRoute>
           } />
           <Route path="/b/:slug/guidelines/blocks" element={
             <ProtectedRoute><BlocksGuidelinesPage /></ProtectedRoute>
@@ -631,21 +638,14 @@ const App = () => (
           <Route path="/b/:slug/*" element={
             <ProtectedRoute><StudioToClassicFallback /></ProtectedRoute>
           } />
-          {/* Phase 5 — `/editor` now launches the unified editor with
-              an auto-created "Untitled design" persisted into My
-              Designs. Replaces the previous mount of the legacy
-              StandaloneEditorPage (OptimizedDesignEditor). The legacy
-              editor still lives at `/editor/design/:slug` because it
-              remains a documented carve-out (transitively coupled to
-              stable/editable-export-v1). */}
+          {/* Phase 5 — `/editor` launches the unified editor with an
+              auto-created "Untitled design" persisted into My Designs.
+              The Gen-1 editor that used to sit beside it at
+              `/editor/design/:slug` (OptimizedDesignEditor) was removed
+              on 2026-09-03; the unified editor is the only one now. */}
           <Route path="/editor" element={
             <ProtectedRoute>
               <EditorLauncherPage />
-            </ProtectedRoute>
-          } />
-          <Route path="/editor/design/:slug" element={
-            <ProtectedRoute>
-              <DesignEditorPage />
             </ProtectedRoute>
           } />
 
@@ -670,6 +670,7 @@ const App = () => (
           <Route path="/tools/ui-color-system" element={<PublicUiColorSystemPage />} />
           <Route path="/tools/typescale" element={<PublicTypescalePage />} />
           <Route path="/tools/mockup-studio" element={<StandaloneMockupStudioPage />} />
+          <Route path="/tools/3d-logo-studio" element={<PublicStudio3dPage />} />
           <Route path="/claim" element={<ClaimPage />} />
 
           {/* In-app variants of the public Tools above are mounted in
@@ -725,7 +726,6 @@ const App = () => (
             <Route path="setup" element={<BrandHomePage />} />
             <Route path="edit" element={<BrandEditPage />} />
             <Route path="identity" element={<IdentityPage />} />
-            <Route path="content" element={<ContentHubPage />} />
             <Route path="design" element={<DesignLaunchpadPage />} />
             <Route path="share" element={<SharePage />} />
             <Route path="templates" element={<BrandTemplatesPage />} />
@@ -800,6 +800,10 @@ const App = () => (
           )}
           {/* DS v1 showcase — self-gated (DEV or ?dev=1), never in nav. */}
           <Route path="/_dev/design-system" element={<DevDesignSystemPage />} />
+          {/* Website Brand Import — Gate 2 visual proof on fixtures. DEV only, structurally. */}
+          {import.meta.env.DEV && DevWebsiteImportPage && (
+            <Route path="/_dev/website-import" element={<DevWebsiteImportPage />} />
+          )}
           {/* Guideline editor component lab — every editing surface of
               /b/:slug/guideline on one page. Self-gated (DEV or ?dev=1). */}
           <Route path="/_dev/guideline-editor" element={<DevGuidelineEditorPage />} />
@@ -823,7 +827,9 @@ const App = () => (
                 now. Their URLs redirect so old bookmarks and any stale link
                 still land somewhere real. */}
             <Route path="workspace" element={<Navigate to="/settings/preferences" replace />} />
-            <Route path="members" element={<Navigate to="/settings/account" replace />} />
+            {/* Members was a redirect while membership was theatre. It is real now:
+                workspace_members / brand_access / the invitation RPCs. */}
+            <Route path="members" element={<MembersSettingsPage />} />
           </Route>
           <Route path="/brand/:slug" element={<BrandDetailPage />} />
           <Route path="/brand/:slug/showcase" element={<BrandShowcasePage />} />
@@ -832,6 +838,10 @@ const App = () => (
           <Route path="/i/:token" element={<PublishedIdentityRoute />} />
           <Route path="/p/:slug" element={<BrandPortalV2Page />} />
           <Route path="/d/:brandSlug/:designSlug" element={<PublicDesignPage />} />
+          {/* Deliberately outside ProtectedRoute: the point of an invitation is that the
+              person does not have an account yet. invitation_preview is the only thing
+              anon may call, and it cannot be used to probe for real workspaces. */}
+          <Route path="/invite/:token" element={<InvitePage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/signup" element={<LoginPage />} />
           <Route path="/auth/reset-password" element={<ResetPasswordPage />} />

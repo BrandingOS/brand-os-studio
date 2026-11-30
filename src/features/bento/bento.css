@@ -1,0 +1,621 @@
+/*
+ * Bento's own layer — an editor's workspace, and nothing else.
+ *
+ * Everything generic comes from `@/shared/ds` (buttons, fields, selects,
+ * sliders, menus, modals, tabs) and everything panel-shaped comes from the
+ * workspace shell's vocabulary (`.panel`, `.panel-list`, `.panel-item`) — the
+ * same rules SetupSidebar, ToolsSidebar and the Guideline builder use. What is
+ * left here is the part no other surface has: a three-column editing grid, the
+ * artboard stage, and the tile-editing affordances.
+ *
+ * ── What is no longer here ───────────────────────────────────────────────
+ *
+ * `.bento-editor` was `position: fixed; inset: 0` — a full-viewport takeover
+ * with the application hidden behind it. With it went a document toolbar
+ * (`.bento-toolbar`, `.bento-iconbtn`, `.bento-toolbtn`, `.bento-swatch`) and
+ * a hand-rolled popover (`.bento-pop*`), all replaced by DS controls in a
+ * panel. Those rules are deleted rather than left unused: dead chrome is how a
+ * legacy layout grows back.
+ *
+ * The rules below assume `[data-workspace]` on an ANCESTOR — `WorkspaceShell`
+ * sets it, along with `data-theme`, so `--ds-*` resolves per theme. Bento used
+ * to set both itself, which was the right fix for a page that had escaped the
+ * shell and is a second writer of the theme for a page that has not.
+ */
+
+/* ── The page as an app shell ────────────────────────────────────────────
+ *
+ * Above 1100px the page does not scroll; the canvas and the two panels each
+ * manage their own overflow. This is the Guideline builder's arrangement and
+ * the reasoning is the same — `:has()` turns the workspace root into a column
+ * so the shell can claim exactly what the top bar leaves, and the `calc()`
+ * stays as the fallback for engines without it.
+ *
+ * `minmax(0, 1fr)` on both axes is load-bearing twice. A grid track's default
+ * `min-content` floor would let the artboard push the column wider than the
+ * screen, and `BentoCanvas` measures its container to choose a scale — a
+ * container sized by its content measures the content, and the canvas can
+ * never shrink to fit.
+ */
+[data-workspace]:has(> .bento-shell) {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+[data-workspace]:has(> .bento-shell) .bento-shell {
+  flex: 1 1 auto;
+  height: auto;
+}
+
+[data-workspace] .bento-shell {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 68px);
+  min-height: 0;
+  padding: 0 20px 20px;
+  gap: 14px;
+}
+
+/* ── Page header ─────────────────────────────────────────────────────────
+ * One row. The actions live in the shell's top bar with every other tool's,
+ * so this carries identity only.
+ */
+[data-workspace] .bento-head {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding: 14px 2px 0;
+}
+[data-workspace] .bento-head-titles {
+  min-width: 0;
+}
+[data-workspace] .bento-title {
+  margin: 0;
+  font-family: "Instrument Serif", "DM Serif Display", "Playfair Display", serif;
+  font-size: 24px;
+  line-height: 1.1;
+  letter-spacing: -0.015em;
+  font-weight: 400;
+  color: var(--ds-text);
+}
+[data-workspace] .bento-lede {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ds-text-muted);
+  max-width: 62ch;
+}
+[data-workspace] .bento-head-aside {
+  margin-left: auto;
+}
+[data-workspace] .bento-head-meta {
+  margin: 0 0 0 auto;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+/* With a page-level control present, the metadata gives up the auto margin —
+   two `margin-left: auto` siblings would push them apart to opposite ends. */
+[data-workspace] .bento-head-aside ~ .bento-head-meta {
+  margin-left: 0;
+}
+
+/* ── The workspace: rail · canvas · properties ───────────────────────── */
+[data-workspace] .bento-work {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(224px, 248px) minmax(0, 1fr) 296px;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 16px;
+}
+
+/*
+ * The shell's `.panel` is a sticky card sized against the page. Here it is a
+ * grid child that fills its column, so the stickiness and the viewport-derived
+ * max-height are cancelled — and NOTHING else. The border, the radius, the
+ * shadow and the elevated surface stay, because they are what makes these look
+ * like the Tools and Setup sidebars instead of a flush editor gutter. The old
+ * rule stripped all four and drew a single dividing line instead, which is the
+ * chrome of a standalone application.
+ */
+[data-workspace] .bento-shell .panel {
+  position: static;
+  top: auto;
+  height: 100%;
+  max-height: none;
+}
+
+/* ── Left rail — the template list ──────────────────────────────────── */
+[data-workspace] .bento-rail {
+  min-width: 0;
+}
+[data-workspace] .bento-rail-empty {
+  padding: var(--ds-space-4);
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+[data-workspace] .bento-thumb {
+  padding: 3px;
+  background: var(--ds-bg);
+}
+[data-workspace] .bento-thumb-grid {
+  display: grid;
+  gap: 1.5px;
+  width: 100%;
+  height: 100%;
+}
+[data-workspace] .bento-thumb-grid > span {
+  border-radius: 1px;
+  background: var(--ds-dash-strong);
+}
+[data-workspace] .panel-item.is-active .bento-thumb-grid > span {
+  background: var(--ds-accent);
+}
+
+/* ── Search field ───────────────────────────────────────────────────── */
+.bento-search {
+  position: relative;
+  display: block;
+}
+.bento-search .bento-search-icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ds-text-muted);
+  pointer-events: none;
+  z-index: 1;
+}
+.bento-search .ds-input {
+  padding-left: 32px;
+}
+.bento-search .bento-search-spin {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ds-text-muted);
+  animation: bento-spin 900ms linear infinite;
+}
+@keyframes bento-spin {
+  to { transform: translateY(-50%) rotate(360deg); }
+}
+
+/* ── Stage ──────────────────────────────────────────────────────────── */
+/*
+ * The artboard sits ON a surface rather than in a gutter: the same border and
+ * radius as the panels either side of it, so the three columns read as one
+ * workspace. The dotted ground stays — it is what says "this is the area
+ * around the document, not the document" — drawn in `--ds-dash`, the token the
+ * DS has for exactly that.
+ */
+[data-workspace] .bento-stage {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+  border: 1px solid var(--ds-border);
+  border-radius: 12px;
+  background-color: var(--ds-bg);
+  background-image: radial-gradient(circle at 1px 1px, var(--ds-dash) 1px, transparent 0);
+  background-size: 24px 24px;
+}
+
+.bento-addcell {
+  position: relative;
+  display: inline-flex;
+}
+.bento-addcell .bento-addmenu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 70;
+  min-width: 172px;
+}
+
+/* ── Inspector ──────────────────────────────────────────────────────── */
+[data-workspace] .bento-inspector {
+  min-width: 0;
+}
+/* The subject switch is the whole of the panel's header. */
+[data-workspace] .bento-inspector .panel-top .ds-segmented {
+  width: 100%;
+}
+/* Duplicate and Delete, at the head of a tile's properties. */
+[data-workspace] .bento-tile-acts {
+  display: flex;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border-bottom: 1px solid var(--ds-hairline);
+}
+[data-workspace] .bento-tile-acts .ds-btn {
+  flex: 1;
+}
+/* Two number fields side by side — the grid's columns and rows. */
+[data-workspace] .bento-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--ds-space-3);
+}
+[data-workspace] .bento-inspector-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+[data-workspace] .bento-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-4);
+  border-bottom: 1px solid var(--ds-hairline);
+}
+/* The group head — title, optional guidance, optional Reset. Mirrors the
+   Brand Kit card editor's customise rail, in --ds-* rather than its own
+   --bke-* register. */
+[data-workspace] .bento-group-head {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+[data-workspace] .bento-group-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+}
+[data-workspace] .bento-group-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ds-text);
+}
+[data-workspace] .bento-group-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ds-text-muted);
+}
+[data-workspace] .bento-group-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background var(--ds-duration-state) var(--ds-ease),
+    color var(--ds-duration-state) var(--ds-ease);
+}
+[data-workspace] .bento-group-reset:hover {
+  background: var(--ds-surface-hover);
+  color: var(--ds-text);
+}
+[data-workspace] .bento-group-reset:focus-visible {
+  outline: 3px solid var(--ds-focus);
+  outline-offset: 1px;
+}
+[data-workspace] .bento-group:empty {
+  display: none;
+}
+[data-workspace] .bento-group:last-child {
+  border-bottom: none;
+}
+[data-workspace] .bento-labelled {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+}
+[data-workspace] .bento-label {
+  font-size: 12px;
+  color: var(--ds-text-secondary);
+}
+[data-workspace] .bento-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ds-text-muted);
+  margin: 0;
+}
+
+[data-workspace] .bento-readouts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--ds-space-2);
+}
+[data-workspace] .bento-readouts span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 9px;
+  border-radius: var(--ds-radius-control);
+  background: var(--ds-surface-subtle);
+}
+[data-workspace] .bento-readouts em {
+  font-style: normal;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+}
+[data-workspace] .bento-readouts code {
+  font-family: var(--ds-font-mono);
+  font-size: 11px;
+  color: var(--ds-text);
+}
+
+[data-workspace] .bento-addgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--ds-space-2);
+}
+[data-workspace] .bento-addgrid .ds-btn {
+  justify-content: flex-start;
+  gap: 5px;
+}
+[data-workspace] .bento-block {
+  width: 100%;
+  justify-content: center;
+}
+
+/* ── Swatch picker ──────────────────────────────────────────────────── */
+[data-workspace] .bento-swatches {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+}
+[data-workspace] .bento-swatchchip {
+  aspect-ratio: 1;
+  border: 1px solid var(--ds-border);
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 0;
+  transition: transform var(--ds-duration-state) var(--ds-ease),
+              box-shadow var(--ds-duration-state) var(--ds-ease);
+}
+[data-workspace] .bento-swatchchip:hover {
+  transform: scale(1.1);
+}
+[data-workspace] .bento-swatchchip.is-on {
+  box-shadow: 0 0 0 2px var(--ds-surface), 0 0 0 4px var(--ds-accent);
+}
+[data-workspace] .bento-swatchchip:focus-visible {
+  outline: 3px solid var(--ds-focus-ring);
+  outline-offset: 2px;
+}
+[data-workspace] .bento-hex input,
+[data-workspace] .bento-hex {
+  font-family: var(--ds-font-mono);
+}
+
+/* ── Asset + media grids ────────────────────────────────────────────── */
+[data-workspace] .bento-assetgrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--ds-space-2);
+}
+.bento-assettile,
+.bento-mediatile {
+  position: relative;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: var(--ds-radius-control);
+  background: var(--ds-surface-subtle);
+  padding: 0;
+  cursor: pointer;
+  transition: border-color var(--ds-duration-state) var(--ds-ease);
+}
+.bento-assettile img,
+.bento-mediatile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.bento-assettile:hover,
+.bento-mediatile:hover {
+  border-color: var(--ds-border-strong);
+}
+.bento-assettile.is-on {
+  border-color: var(--ds-accent);
+}
+.bento-assettile:focus-visible,
+.bento-mediatile:focus-visible {
+  outline: 3px solid var(--ds-focus-ring);
+  outline-offset: 1px;
+}
+.bento-mediatile-by {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  padding: 8px 6px 3px;
+  font-size: 9px;
+  font-weight: 500;
+  color: #fff;
+  text-align: left;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.7), transparent);
+  opacity: 0;
+  transition: opacity var(--ds-duration-state) var(--ds-ease);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bento-mediatile:hover .bento-mediatile-by,
+.bento-mediatile:focus-visible .bento-mediatile-by {
+  opacity: 1;
+}
+
+/* ── Modal interiors ────────────────────────────────────────────────── */
+.bento-modal-lede {
+  margin: 0 0 var(--ds-space-4);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ds-text-secondary);
+}
+.bento-preview {
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-tile);
+  background: var(--ds-surface-subtle);
+}
+.bento-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.bento-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  margin-top: var(--ds-space-4);
+}
+.bento-choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-3);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-tile);
+  transition: border-color var(--ds-duration-state) var(--ds-ease),
+              background var(--ds-duration-state) var(--ds-ease);
+}
+.bento-choice.is-on {
+  border-color: var(--ds-border-strong);
+  background: var(--ds-surface-subtle);
+}
+.bento-choice-note {
+  margin: 0;
+  padding-left: 26px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ds-text-muted);
+}
+
+.bento-media-body {
+  margin-top: var(--ds-space-4);
+  max-height: 52vh;
+  overflow-y: auto;
+}
+.bento-media-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-3);
+  padding-top: var(--ds-space-3);
+}
+.bento-mediagrid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: var(--ds-space-2);
+}
+.bento-attrib {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--ds-text-muted);
+}
+.bento-attrib a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--ds-text-secondary);
+  text-decoration: underline;
+}
+
+/* ── Narrower desktops ──────────────────────────────────────────────────
+ * The three columns are the whole layout, so they are kept — the side panels
+ * give up width first, and the stage keeps whatever is left.
+ */
+@media (max-width: 1400px) {
+  [data-workspace] .bento-work {
+    grid-template-columns: minmax(196px, 216px) minmax(0, 1fr) 272px;
+  }
+  .bento-mediagrid { grid-template-columns: repeat(4, 1fr); }
+}
+
+/*
+ * Narrow: one column, and the PAGE scrolls again.
+ *
+ * Three pinned columns need width to be worth their space; stacked inside a
+ * fixed-height shell they would each get a sliver to scroll inside. The rail
+ * used to be `display: none` here instead — which removed the template picker,
+ * i.e. the feature, from every tablet. Every part of the height and overflow
+ * arrangement has to be undone, not just the column count.
+ */
+@media (max-width: 1100px) {
+  [data-workspace]:has(> .bento-shell) {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
+  [data-workspace] .bento-shell {
+    height: auto;
+    min-height: calc(100vh - 68px);
+  }
+  [data-workspace] .bento-work {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+  }
+  [data-workspace] .bento-shell .panel {
+    height: auto;
+    max-height: 52vh;
+  }
+  /* The canvas has no content height of its own — it scales to its box — so
+     stacked it needs one, or it collapses to nothing. */
+  [data-workspace] .bento-stage {
+    aspect-ratio: 4 / 3;
+  }
+  [data-workspace] .bento-head {
+    flex-wrap: wrap;
+  }
+  .bento-mediagrid { grid-template-columns: repeat(3, 1fr); }
+}
+
+/* ── Export sheet ────────────────────────────────────────────────────────
+ * Rendered inside DsModal, which is not portaled — so these resolve in the
+ * local theme scope like everything else. Unscoped because the modal mounts
+ * beside the shell rather than inside it.
+ */
+.bento-export {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-5);
+}
+.bento-export-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+}
+.bento-export-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ds-text-muted);
+}
+.bento-export-estimate {
+  margin: 0;
+  padding-top: var(--ds-space-4);
+  border-top: 1px solid var(--ds-hairline);
+  font-size: 12px;
+  color: var(--ds-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Held over the page while a tile is dragged or resized, so the cursor stays
+   the resize cursor even as the pointer crosses other elements. */
+.bento-dragveil {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}

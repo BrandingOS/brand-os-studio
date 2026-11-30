@@ -21,7 +21,15 @@ import type {
 
 // ─── Workspace Types ───────────────────────────────────────────
 
-export type WorkspaceRole = 'owner' | 'admin' | 'editor' | 'exporter' | 'viewer';
+/**
+ * The workspace role vocabulary. Migration 039 replaced the five-role enum
+ * (owner/admin/editor/exporter/viewer) with four (owner/admin/member/guest); this alias
+ * points at the single definition in the access catalog so a service cannot write a role
+ * the database no longer has. The stale generated types hid that mismatch until they were
+ * regenerated.
+ */
+export type { WorkspaceRole } from '@/shared/access/catalog';
+import type { WorkspaceRole } from '@/shared/access/catalog';
 
 export interface Workspace {
   id: string;
@@ -446,8 +454,19 @@ export interface IActivityService {
 // initialisers and `useState` initialisers cannot await.
 
 export interface AiGeneratePreferences {
-  /** Brand-aware prompt compiler on/off. */
-  brandAware?: boolean;
+  /**
+   * Which parts of the brand may enter a generated frame.
+   *
+   * Spelled out rather than imported from `features/editor` — Core may not
+   * depend on a feature. It mirrors `BrandInclusions` there, and every field is
+   * optional so a partial bag from an older client still merges cleanly.
+   */
+  include?: {
+    logo?: boolean;
+    text?: boolean;
+    colours?: boolean;
+    identity?: boolean;
+  };
   model?: string;
   count?: number;
 }

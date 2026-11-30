@@ -125,6 +125,19 @@ export interface Brand {
   isPublic?: boolean;
   publicUrl?: string;
   customDomain?: string;
+
+  /**
+   * Tenancy and lifecycle (migrations 035–045). `workspaceId` used to exist as a column
+   * and be DROPPED by mapFromDatabase, so nothing in the app knew which workspace a brand
+   * belonged to; it is NOT NULL in the database now and carried here.
+   */
+  workspaceId?: string;
+  /** Archived brands are read-only for everyone and hidden from lists. */
+  archivedAt?: Date | null;
+  /** Optimistic-concurrency token. Send it back on a checked write; never set it. */
+  version?: number;
+  /** Who last changed the brand — stamped by trigger, never by a client. */
+  updatedBy?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -154,6 +167,16 @@ export interface WorkspaceCard {
    * than the variant being dropped for a more convenient one.
    */
   logoRole?: string;
+  /**
+   * A ground the user chose by hand.
+   *
+   * The card measures its way to a ground, and when no pairing reads it takes
+   * the one that loses least — which is how a primary-colour logo can end up on
+   * the primary-colour card it disappears into. Choosing the logo was already
+   * possible; without this, choosing what it sits ON was not, so the pair could
+   * not be fixed. Absent means the measured answer, as before.
+   */
+  coverBackground?: string;
   /** Which folder this project sits in on the dashboard. */
   folder?: string;
 }
@@ -189,7 +212,19 @@ export interface BrandGuidelines {
    *  the user wrote so Setup/About can render it all. */
   aboutSections?: Array<{ id: string; title: string; content: string }>;
   logoSystem?: LogoSystem;
+  /** The brand's own policy about where its logo may go. See `LogoUsagePolicy`. */
+  logoUsage?: LogoUsagePolicy;
   colorPalette?: ExtendedColorPalette;
+  /**
+   * The names the brand's OWNER gave its colours, hex → name.
+   *
+   * Every other reader derives a swatch's label from the hex (`hexToName`), so
+   * Setup and the Brand Kit agree without storing anything. This map is the one
+   * exception and holds only what someone actually typed: a rename made in the
+   * Kit's Colors panel used to be confirmed and then lost, because the palette
+   * persists as bare hexes and had nowhere to put the word.
+   */
+  colorNames?: Record<string, string>;
   typography?: ExtendedTypography;
   voiceAndTone?: VoiceAndTone;
   iconography?: Iconography;
@@ -248,6 +283,24 @@ export interface LogoUsageRule {
   do: string;
   dont: string;
   example?: string;
+}
+
+/**
+ * What the brand has DECIDED about its logo system, as opposed to what the
+ * kit can measure about it.
+ *
+ * The Brand Kit derives every approved pairing from contrast — which variant
+ * reads on which brand colour, which mono cut covers the grounds the coloured
+ * artwork cannot. Two answers are not measurable: a ground the brand has
+ * ruled out anyway, and a mono cut it does not publish. Absent means the
+ * derived answer stands, so an existing brand keeps exactly the system it
+ * had.
+ */
+export interface LogoUsagePolicy {
+  /** Hexes the logo may be published on. Absent = every ground that clears the floor. */
+  grounds?: string[];
+  /** Mono cuts the system offers. Absent = both. */
+  treatments?: Array<'black' | 'white'>;
 }
 
 export interface ExtendedColorPalette {
@@ -339,6 +392,23 @@ export interface Iconography {
   cornerRadius: string;
   examples: IconExample[];
   usage: string;
+  /**
+   * The brand's icon SET, as UICONS class names (`fi-rr-camera`).
+   *
+   * The three fields above are PROSE — a guidelines page prints them as
+   * "Rounded outline icons" and "1.5px consistent stroke" — so the set, the
+   * pack it came from and the colour it is drawn in get fields of their own
+   * rather than being encoded into a sentence somebody reads.
+   *
+   * The WEIGHT lives in each name's own prefix (`fi-br-camera` is the bold
+   * cut), because that is what a UICONS class name already means; there is no
+   * second place for it to disagree with itself.
+   */
+  set?: string[];
+  /** Which curated pack the set was chosen from (`brand-kit/data/iconPacks`). */
+  pack?: string;
+  /** The colour every icon in the set is drawn in. Absent means brand primary. */
+  tint?: string;
 }
 
 export interface IconExample {

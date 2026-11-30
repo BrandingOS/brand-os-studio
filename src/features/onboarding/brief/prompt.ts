@@ -32,6 +32,7 @@ export const BRIEF_LABELS = [
   'Products / Services',
   'Audience',
   'Positioning',
+  'Mission',
   'Slogan',
   'Personality',
   'Tone',
@@ -42,6 +43,23 @@ export const BRIEF_LABELS = [
 ] as const;
 
 export type BriefLabel = (typeof BRIEF_LABELS)[number];
+
+/**
+ * Phrases that occur in the PROMPT and never in an answer to it.
+ *
+ * The paste box sits three inches from the button that copies the prompt, and
+ * every line of the prompt is shaped like an answer — so pasting the prompt
+ * back parses. `looksLikeBriefPrompt` counts these; two is proof. A test
+ * asserts each one is really in the built prompt, because a guard that stops
+ * firing after a rewording is worse than none.
+ */
+export const BRIEF_PROMPT_SENTINELS = [
+  'You are helping me define the brand and business profile',
+  'Reply in PLAIN TEXT ONLY',
+  'Use exactly these labels, one per line',
+  'choose only from that list',
+  'Do not invent facts about the business',
+] as const;
 
 /** The keyword that marks a colours/fonts answer as a suggestion, not a fact. */
 export const DIRECTIONS_KEYWORD = 'Directions:';
@@ -112,8 +130,9 @@ Use exactly these labels, one per line, in this order:
 Brand summary: 1–2 sentences on what the brand is and what it does.
 Industry: ${pick('industry')}
 Products / Services: comma-separated, 3–6 items.
-Audience: 1 sentence on who it is for.
-Positioning: 1 sentence on where it sits in its market.
+Audience: ${pick('audience')}
+Positioning: ${pick('positioning')}
+Mission: 1 sentence on what the brand sets out to do.
 Slogan: only if one is genuinely warranted, otherwise omit this line entirely.
 Personality: ${pick('personality')}
 Tone: ${pick('tone')}
@@ -128,18 +147,11 @@ Do not invent facts about the business — if you do not know something, leave a
 short, plainly-worded best guess and keep it brief.`;
 }
 
-/** Deep links that open a chat with the prompt prefilled, ready to send. */
-export const AI_TOOLS = [
-  {
-    id: 'chatgpt' as const,
-    label: 'Open in ChatGPT',
-    hint: 'Prompt prefilled — just hit send',
-    buildUrl: (prompt: string) => `https://chatgpt.com/?q=${encodeURIComponent(prompt)}`,
-  },
-  {
-    id: 'claude' as const,
-    label: 'Open in Claude',
-    hint: 'Prompt prefilled — just hit send',
-    buildUrl: (prompt: string) => `https://claude.ai/new?q=${encodeURIComponent(prompt)}`,
-  },
-];
+/**
+ * Deep links that open a chat with the prompt prefilled.
+ *
+ * Re-exported from the shared handoff menu, which owns them now that two
+ * surfaces hand prompts over. Kept here so existing importers of this module
+ * are unaffected.
+ */
+export { AI_TOOLS } from '@/shared/ai-handoff/AiPromptMenu';

@@ -1,86 +1,330 @@
 /**
  * Brand Kit bundle exports (KIT-02 / KIT-03).
  *
- * Real downloadable artifacts for the kit surfaces that previously
- * only toasted a placeholder:
- *  - Logos  → zip of every logo variant as SVG + PNG
- *  - About  → markdown document of the brand's About sections
- *  - Export kit → one zip bundling colors + fonts + logos + about +
- *    a machine-readable brand.json
+ * The per-folder builders every kit export shares. `exportEverything.tsx`
+ * walks the catalog and calls these for the Brand Assets half; the card
+ * downloads call them one at a time; `downloadKitZip` is the assets-only
+ * bundle three other surfaces still ask for by name.
+ *
+ * Two rules live here rather than in any one caller:
+ *
+ *  • **A logo file is the logo, not a wrapper around its URL.** Setup
+ *    hands the Brand Kit each variant as `<svg><rect/><image href="…"/></svg>`
+ *    so a tile can paint it on a ground. That wrapper is a PREVIEW. Zipped
+ *    verbatim it produces an `.svg` that points at a URL the recipient
+ *    cannot resolve, and a `.png` that is blank — Chromium does not paint
+ *    an embedded `<image>` when the SVG is loaded through `<img>`, which
+ *    is the only path `rasterizeSvg` has. So the export pulls the href out
+ *    and ships the referenced bytes under their true extension.
+ *
+ *  • **Already-compressed bytes are STOREd, never DEFLATEd.** PNG, JPEG
+ *    and the font containers are compressed streams; re-running DEFLATE
+ *    over them costs the main thread real time for approximately zero
+ *    bytes saved, and that time is the freeze the user feels.
  */
 import type { MockBrand } from '@/features/setup/data/mockBrand';
 import {
+  buildAiBlob,
   buildBaseColorSvg,
   buildShadeRows,
   buildShadesSvg,
+  paletteFromMockBrand,
   rasterizeSvg,
   triggerBlobDownload,
+  type BundleDepth,
   type PaletteColor,
 } from './colorPaletteExport';
+import { buildAseBlob, buildColorsReadme, buildTokenFiles } from './tokensExport';
+import { addFontFamiliesToZip } from './fontExport';
+import { lazyFolder, zipAdd, type ExportSkip, type ZipFolder } from './zipFile';
+// `logoExport` imports `slugifyName` / `logoExtension` back out of this
+// module. Both are hoisted function declarations and neither module runs
+// anything at import time, so the cycle resolves — it is here rather than
+// broken apart because a logo's filename rules belong beside the other
+// export naming rules, not in a third file that exists only to avoid this.
+import { buildLogoFiles } from './logoExport';
+import { yieldToBrowser, throwIfAborted } from './exportScheduler';
+import { buildKitReadmeFile } from '../exporters/readme';
+import { buildAboutMarkdown } from './strategyDocument';
 
 export function slugifyName(name: string): string {
-  return name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '') || 'brand';
+  const slug = name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+  // A name made entirely of punctuation slugged to a run of dashes and
+  // sailed past the `|| 'brand'` guard, so the download landed as
+  // `--brand-kit.zip`. The guard means "nothing usable survived".
+  return /[a-z0-9]/.test(slug) ? slug : 'brand';
 }
 
-/** Flatten the mock brand's palette into the exporter's shape. */
-export function paletteOf(brand: MockBrand): PaletteColor[] {
-  const CORE_ROLES = ['Primary', 'Secondary', 'Background'] as const;
-  return [
-    ...brand.colors.core.map((c, i) => ({
-      hex: c.hex,
-      name: c.name,
-      role: CORE_ROLES[i] ?? `Core ${i + 1}`,
-    })),
-    ...brand.colors.accent.map((c) => ({ hex: c.hex, name: c.name, role: 'Accent' })),
-    ...brand.colors.grey.map((c) => ({ hex: c.hex, name: c.name, role: 'Neutral' })),
-  ];
+/**
+ * Flatten the mock brand's palette into the exporter's shape.
+ *
+ * Two things changed here and both were defects the audit measured:
+ *
+ *  • Roles came from the POSITION in `colors.core`, so a brand with
+ *    seven colours exported "Core 4 … Core 7" into every tile and into
+ *    `brand.json` (D40). `paletteFromMockBrand` names what a colour
+ *    does instead.
+ *  • The 32-step generated grey ladder was flattened in as first-class
+ *    brand colours, which is most of why the Colors download was 320
+ *    files and 13 MB (D37). It is opt-in now — a bundle that claims to
+ *    be the brand's palette should contain the brand's palette.
+ */
+export function paletteOf(
+  brand: MockBrand,
+  opts?: { includeNeutrals?: boolean },
+): PaletteColor[] {
+  return paletteFromMockBrand(brand, { includeNeutrals: opts?.includeNeutrals ?? false });
 }
 
-type ZipFolder = {
-  file: (name: string, data: Blob | string) => unknown;
-  folder: (name: string) => ZipFolder | null;
-};
+export {
+  compressionFor,
+  lazyFolder,
+  zipAdd,
+  type ExportSkip,
+  type ZipCompression,
+  type ZipFolder,
+} from './zipFile';
 
-/** Add every logo variant (SVG + PNG) into a zip folder. */
-export async function addLogosToZip(folder: ZipFolder, brand: MockBrand): Promise<number> {
+/* ─── Logos ───────────────────────────────────────────────────────── */
+
+/**
+ * The URL a Setup logo tile paints, pulled back out of its wrapper.
+ *
+ * Returns null for artwork that IS the SVG — the generated lettermark a
+ * brand with no logo falls back to. That one rasterizes correctly and
+ * ships as-is.
+ */
+export function extractLogoHref(svg: string): string | null {
+  const match =
+    /<image\b[^>]*?\sxlink:href\s*=\s*"([^"]*)"/i.exec(svg) ??
+    /<image\b[^>]*?\shref\s*=\s*"([^"]*)"/i.exec(svg);
+  const href = match?.[1]?.trim();
+  return href ? href : null;
+}
+
+/** File extension for a logo URL — the path first, the mime type second. */
+export function logoExtension(url: string, mime?: string): string {
+  const fromMime: Record<string, string> = {
+    'image/svg+xml': 'svg',
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+  };
+  if (!url.startsWith('data:')) {
+    const path = url.split(/[?#]/)[0];
+    const ext = path.split('.').pop()?.toLowerCase();
+    if (ext && /^[a-z0-9]{2,5}$/.test(ext) && ext !== 'com') return ext === 'jpeg' ? 'jpg' : ext;
+  }
+  const declared = mime?.split(';')[0]?.trim().toLowerCase();
+  if (declared && fromMime[declared]) return fromMime[declared];
+  if (url.startsWith('data:')) {
+    const inline = url.slice(5).split(/[;,]/)[0].toLowerCase();
+    if (fromMime[inline]) return fromMime[inline];
+  }
+  return 'png';
+}
+
+/**
+ * Add the whole logo payload into a zip folder.
+ *
+ * The bytes are decided in `data/logoExport.ts` and nowhere else, because the
+ * audit measured this exact noun meaning three different things at once: the
+ * header ⬇ gave PNGs with no SVG (D28), the card ⬇ gave SVGs with no PNG, and
+ * the Export Kit's `logos/` held three originals and nothing else (D29). This
+ * function is the only door, so every surface now hands out the same folder:
+ * the source file, PNG at three sizes, a print PDF, every approved ground, and
+ * a README carrying the clear-space, minimum-size and misuse rules.
+ *
+ * `added` counts VARIANTS, not files — it is what a caller reports as "8
+ * logos exported", and a README on its own is not a logo.
+ */
+export async function addLogosToZip(
+  folder: ZipFolder,
+  brand: MockBrand,
+  signal?: AbortSignal,
+): Promise<{ added: number; skipped: ExportSkip[] }> {
+  const { files, skipped, plan } = await buildLogoFiles(brand, { signal });
+  for (const file of files) zipAdd(folder, file.path, file.blob);
+  // A variant whose source could not be read still ships its renders; one
+  // that produced no file at all is not something the caller may count.
+  const shipped = new Set(
+    files
+      .map((f) => f.path.split('/')[0])
+      .filter((first) => first !== 'README.md'),
+  );
+  const added = plan.filter((v) => shipped.has(v.base)).length;
+  return { added, skipped };
+}
+
+/* ─── Colors ──────────────────────────────────────────────────────── */
+
+/**
+ * The kit's `colors/` folder — the LEAN set plus the developer handoff.
+ *
+ * Per colour: the swatch as SVG + PNG and its shade ladder as SVG.
+ * Alongside them: `tokens.css` / `tokens.scss` / `tokens.json`
+ * (and the Tailwind, Figma and ASE forms, because a palette a designer
+ * cannot load into Illustrator is a palette they re-type), plus a
+ * README that names every colour's role, its RGB/CMYK/HSL and how it
+ * behaves on white and on black.
+ *
+ * No JPG, no `.ai`, no generated greys — that combination is what made
+ * this folder 12–13 MB across 300+ files (D37/D38).
+ *
+ * `depth: 'full'` restores the heavy formats (JPG + the PDF-shaped `.ai`,
+ * for both the swatch and its ladder) for the DEDICATED Colors download,
+ * where someone has asked for print originals by name. It is never what
+ * the whole-kit zip gets: a kit is browsed, and a browsable kit that
+ * takes a minute to build is a kit nobody waits for.
+ */
+export async function addColorsToZip(
+  folder: ZipFolder,
+  brand: MockBrand,
+  signal?: AbortSignal,
+  opts?: { depth?: BundleDepth; includeNeutrals?: boolean },
+): Promise<number> {
+  const depth: BundleDepth = opts?.depth ?? 'lean';
+  const kitColors: PaletteColor[] = paletteFromMockBrand(brand, {
+    includeNeutrals: opts?.includeNeutrals ?? false,
+  });
+  if (kitColors.length === 0) return 0;
+  const used = new Set<string>();
   let added = 0;
-  for (const logo of brand.logos) {
-    if (!logo.svg) continue;
-    const base = slugifyName(`${logo.label || 'logo'}-${logo.variant || added + 1}`);
-    folder.file(`${base}.svg`, logo.svg);
-    try {
-      const { png } = await rasterizeSvg(logo.svg, 600, 600);
-      if (png) folder.file(`${base}.png`, png);
-    } catch {
-      // SVG rasterization can fail on exotic markup — the .svg still ships.
+  for (const color of kitColors) {
+    throwIfAborted(signal);
+    let folderName = color.name;
+    let n = 2;
+    while (used.has(folderName)) {
+      folderName = `${color.name} ${n}`;
+      n += 1;
+    }
+    used.add(folderName);
+    const dir = folder.folder(folderName);
+    if (!dir) continue;
+    const safe = slugifyName(folderName);
+    const baseSvg = buildBaseColorSvg(color);
+    const shadeRows = buildShadeRows(color.hex, color.name);
+    const shadesSvg = buildShadesSvg(shadeRows);
+    const shadesH = 80 * shadeRows.length;
+    zipAdd(dir, `${safe}.svg`, baseSvg);
+    const { png, jpg } = await rasterizeSvg(baseSvg, 600, 400);
+    if (png) zipAdd(dir, `${safe}.png`, png);
+    zipAdd(dir, `${safe}-shades.svg`, shadesSvg);
+    if (depth === 'full') {
+      if (jpg) zipAdd(dir, `${safe}.jpg`, jpg);
+      const ai = await buildAiBlob(baseSvg, 1200, 750);
+      if (ai) zipAdd(dir, `${safe}.ai`, ai);
+      const shadesAi = await buildAiBlob(shadesSvg, 720, shadesH);
+      if (shadesAi) zipAdd(dir, `${safe}-shades.ai`, shadesAi);
     }
     added += 1;
+    await yieldToBrowser(signal);
   }
+  for (const { path, text } of buildTokenFiles(kitColors, brand.name)) {
+    zipAdd(folder, path, text);
+  }
+  const ase = buildAseBlob(kitColors);
+  if (ase) zipAdd(folder, 'palette.ase', ase);
+  zipAdd(folder, 'README.md', buildColorsReadme(kitColors, brand.name, depth));
   return added;
 }
 
-/** Markdown document of the brand's About sections + voice. */
-export function buildAboutMarkdown(brand: MockBrand): string {
-  const lines: string[] = [`# ${brand.name}`, ''];
-  for (const entry of brand.about) {
-    if (!entry.content.trim()) continue;
-    lines.push(`## ${entry.title}`, '', entry.content.trim(), '');
+/* ─── Fonts ───────────────────────────────────────────────────────── */
+
+/**
+ * The kit's font folder: one folder per family holding the real files —
+ * uploaded bytes where the user gave us any, every declared weight fetched
+ * from Google otherwise — each with a `fonts.css` and a licence note, and a
+ * `README.md` naming what shipped and what did not.
+ *
+ * `lean: true` drops only the per-family `embed.html` specimen page; the
+ * files, the CSS and the licence note are the point of the folder and a kit
+ * export that thins them out has not exported the typography.
+ */
+export async function addFontsToZip(
+  folder: ZipFolder,
+  brand: MockBrand,
+  signal?: AbortSignal,
+  opts?: { lean?: boolean },
+): Promise<{ added: number; skipped: ExportSkip[] }> {
+  const skipped: ExportSkip[] = [];
+  if (brand.fonts.length === 0) return { added: 0, skipped };
+
+  // The real files — uploaded bytes where the user gave us any, fetched
+  // from Google otherwise. `addFontFamiliesToZip` is the same builder the
+  // dedicated Fonts download uses, so the kit cannot ship a thinner
+  // typography folder than the Typography card does.
+  const result = await addFontFamiliesToZip(
+    folder,
+    // The DECLARED weights travel with the family. Without them the
+    // exporter could only guess, and the guess is what made the kit's old
+    // manifest claim four weights over a folder holding Regular.
+    brand.fonts.map((f) => ({ name: f.family, files: f.files, weights: f.weights })),
+    { signal, lean: opts?.lean ?? true },
+  );
+  for (const name of result.missing) {
+    skipped.push({
+      label: `Typeface — ${name}`,
+      reason: 'it is a licensed family; upload your copy in Setup → Typography',
+    });
   }
-  if (brand.voice?.essay?.trim()) {
-    lines.push('## Voice', '', brand.voice.essay.trim(), '');
-  }
-  return lines.join('\n');
+  throwIfAborted(signal);
+
+  // No `fonts.txt`. It restated the brand's weight string next to a folder
+  // that did not contain those weights — a manifest that disagrees with the
+  // files beside it is worse than no manifest. `addFontFamiliesToZip` writes
+  // a README.md naming what actually shipped, per family, and why anything
+  // is missing.
+  return { added: result.ok.length, skipped };
 }
 
-/** Zip of logo variants only (the Logos card download). */
+/* ─── About + brand.json ──────────────────────────────────────────── */
+
+/**
+ * `about.md`, re-exported from where the strategy documents are authored.
+ *
+ * It used to be written here, and it carried only the free-form sections
+ * and the voice — half of a document whose other half was `strategy.md`
+ * (`.audit/OURS.md` D66). The four strategy artefacts are decided
+ * together in `strategyDocument.ts`, because a set of files that names
+ * its own siblings cannot be written from two places.
+ */
+export { buildAboutMarkdown };
+
+/** The machine-readable summary that sits at the root of every bundle. */
+export function buildBrandJson(brand: MockBrand): string {
+  return JSON.stringify(
+    {
+      name: brand.name,
+      colors: paletteOf(brand),
+      fonts: brand.fonts.map((f) => ({ family: f.family, weights: f.weights })),
+      icons: brand.icons,
+      about: brand.about,
+      strategy: brand.strategy,
+    },
+    null,
+    2,
+  );
+}
+
+/* ─── Whole-bundle helpers ────────────────────────────────────────── */
+
+/**
+ * The Logos card ⬇ — the same folder the Export Kit writes, zipped on its own.
+ *
+ * It calls `addLogosToZip` rather than reproducing it, which is the entire
+ * point: before this, the card download and the header download were two
+ * different builders behind one word and shipped two different payloads.
+ */
 export async function downloadLogosZip(brand: MockBrand): Promise<number> {
   const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
-  const count = await addLogosToZip(zip as unknown as ZipFolder, brand);
-  if (count === 0) return 0;
+  const { added } = await addLogosToZip(zip as unknown as ZipFolder, brand);
+  if (added === 0) return 0;
   const blob = await zip.generateAsync({ type: 'blob' });
   triggerBlobDownload(blob, `${slugifyName(brand.name)}-logos.zip`);
-  return count;
+  return added;
 }
 
 /** The About card download — a .md file. */
@@ -93,11 +337,12 @@ export function downloadAboutDoc(brand: MockBrand): void {
 }
 
 /**
- * The top-right "Export kit" action: one zip with colors/, fonts/,
- * logos/, about.md and brand.json. Colors reuse the palette bundle
- * builder (each color as its own sub-zip would be odd inside a kit,
- * so the full palette zip is unpacked into a colors/ folder by
- * generating it fresh here).
+ * The brand-assets bundle: colors/, fonts/, logos/, about.md, brand.json.
+ *
+ * Still called by name from the Kit library and the lifecycle page, which
+ * append their own approved deliverables through `extraFiles`. The
+ * catalog-wide export lives in `exportEverything.tsx` and reuses the very
+ * same folder builders, so the two cannot drift.
  */
 export async function downloadKitZip(
   brand: MockBrand,
@@ -110,107 +355,47 @@ export async function downloadKitZip(
 ): Promise<void> {
   const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
+  const root = zip as unknown as ZipFolder;
 
   opts?.onProgress?.('colors');
-  // Kit bundle keeps colors LIGHT: brand colors only (core + accent,
-  // not the 27-step neutral ramp) as svg + png. The dedicated Colors
-  // download still produces the full-fidelity bundle (all colors,
-  // shades, jpg + ai) via buildAllColorsZip.
-  const colorsDir = zip.folder('colors');
-  if (colorsDir) {
-    const CORE_ROLES = ['Primary', 'Secondary', 'Background'] as const;
-    const kitColors: PaletteColor[] = [
-      ...brand.colors.core.map((c, i) => ({
-        hex: c.hex,
-        name: c.name,
-        role: CORE_ROLES[i] ?? `Core ${i + 1}`,
-      })),
-      ...brand.colors.accent.map((c) => ({ hex: c.hex, name: c.name, role: 'Accent' })),
-    ];
-    const used = new Set<string>();
-    for (const color of kitColors) {
-      let folderName = color.name;
-      let n = 2;
-      while (used.has(folderName)) {
-        folderName = `${color.name} ${n}`;
-        n += 1;
-      }
-      used.add(folderName);
-      const dir = colorsDir.folder(folderName);
-      if (!dir) continue;
-      const safe = slugifyName(folderName);
-      const baseSvg = buildBaseColorSvg(color);
-      dir.file(`${safe}.svg`, baseSvg);
-      const { png } = await rasterizeSvg(baseSvg, 600, 400);
-      if (png) dir.file(`${safe}.png`, png);
-      const shades = buildShadeRows(color.hex);
-      const shadesSvg = buildShadesSvg(shades);
-      dir.file(`${safe}-shades.svg`, shadesSvg);
-    }
-  }
+  const colorsDir = root.folder('colors');
+  if (colorsDir) await addColorsToZip(colorsDir, brand);
 
   opts?.onProgress?.('fonts');
-  // Fonts: ship the files the user actually uploaded (data URLs decoded
-  // to bytes) plus a manifest naming every family. Google-hosted
-  // families are documented in the manifest rather than fetched here —
-  // the dedicated Fonts download owns the full remote-bundle path.
-  const fontsDir = zip.folder('fonts');
-  if (fontsDir) {
-    const dataUrlToBytes = (dataUrl: string): Uint8Array | null => {
-      try {
-        const idx = dataUrl.indexOf(',');
-        if (idx < 0) return null;
-        const meta = dataUrl.slice(0, idx);
-        const payload = dataUrl.slice(idx + 1);
-        if (/;base64$/i.test(meta)) {
-          const bin = atob(payload);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-          return bytes;
-        }
-        return null;
-      } catch {
-        return null;
-      }
-    };
-    for (const f of brand.fonts) {
-      for (const file of f.files ?? []) {
-        const bytes = dataUrlToBytes(file.dataUrl);
-        if (bytes) fontsDir.file(file.name, bytes);
-      }
-    }
-    fontsDir.file(
-      'fonts.txt',
-      brand.fonts
-        .map((f) => `${f.family} — ${f.weights || 'Regular'}${f.files?.length ? '' : ' (Google Fonts)'}`)
-        .join('\n'),
-    );
-  }
+  const fontsDir = root.folder('fonts');
+  if (fontsDir) await addFontsToZip(fontsDir, brand);
 
   opts?.onProgress?.('logos');
-  const logosDir = zip.folder('logos');
-  if (logosDir) await addLogosToZip(logosDir as unknown as ZipFolder, brand);
+  const logosDir = root.folder('logos');
+  if (logosDir) await addLogosToZip(logosDir, brand);
 
   opts?.onProgress?.('about');
-  zip.file('about.md', buildAboutMarkdown(brand));
-  zip.file(
-    'brand.json',
-    JSON.stringify(
-      {
-        name: brand.name,
-        colors: paletteOf(brand),
-        fonts: brand.fonts.map((f) => ({ family: f.family, weights: f.weights })),
-        icons: brand.icons,
-        about: brand.about,
-      },
-      null,
-      2,
-    ),
-  );
+  zipAdd(root, 'about.md', buildAboutMarkdown(brand));
+  zipAdd(root, 'brand.json', buildBrandJson(brand));
 
   for (const extra of opts?.extraFiles ?? []) {
-    zip.file(extra.path, extra.blob);
+    zipAdd(root, extra.path, extra.blob);
   }
+
+  // Every bundle explains itself. The list is read back out of the ARCHIVE
+  // rather than assembled from what this function meant to write, so a
+  // caller's `extraFiles` are described too and nothing can be named that
+  // is not actually in the zip.
+  opts?.onProgress?.('readme');
+  zipAdd(
+    root,
+    'README.md',
+    buildKitReadmeFile(brand, {
+      files: [
+        { path: 'README.md', label: 'This file' },
+        ...Object.keys(zip.files)
+          .filter((path) => !zip.files[path].dir)
+          .sort()
+          .map((path) => ({ path })),
+      ],
+      generatedAt: new Date(),
+    }).blob,
+  );
 
   const blob = await zip.generateAsync({ type: 'blob' });
   triggerBlobDownload(blob, `${slugifyName(brand.name)}-brand-kit.zip`);

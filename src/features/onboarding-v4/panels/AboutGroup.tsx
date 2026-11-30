@@ -49,6 +49,8 @@ interface ValueCard {
   key: string;
   name: string;
   content: string;
+  /** Where the value came from, in the user's words. Shown only with a value. */
+  origin?: string;
   target: PickerTarget;
 }
 
@@ -156,6 +158,7 @@ export function AboutGroup({
    * meaning lives in the wording.
    */
   const values = new Map(projection?.profile.map((r) => [r.path, r.value]) ?? []);
+  const originOf = (path: CoreFieldPath) => projection?.profile.find((r) => r.path === path)?.origin;
   const textOf = (path: CoreFieldPath) => {
     const v = values.get(path);
     return typeof v === 'string' ? v : '';
@@ -170,10 +173,20 @@ export function AboutGroup({
       .map((id) => VOCABULARIES[vocab].find((m) => m.id === id)?.label ?? id)
       .join(' · ');
 
-  const prose = (path: CoreFieldPath, name: string): ValueCard => ({
+  /**
+   * A scalar that MAY be a vocabulary id (audience, positioning are stored as
+   * one string, like industry) renders its label; a sentence renders as is.
+   * A raw id such as `luxury-buyers` must never reach the screen.
+   */
+  const labelledTextOf = (path: CoreFieldPath, vocab: VocabularyName) => {
+    const v = textOf(path);
+    return VOCABULARIES[vocab].find((m) => m.id === v)?.label ?? v;
+  };
+  const prose = (path: CoreFieldPath, name: string, vocab?: VocabularyName): ValueCard => ({
     key: path,
     name,
-    content: textOf(path),
+    content: vocab ? labelledTextOf(path, vocab) : textOf(path),
+    origin: originOf(path),
     target: { kind: 'core', path, label: name, text: textOf(path) },
   });
   const choices = (
@@ -185,12 +198,14 @@ export function AboutGroup({
     key: path,
     name,
     content: labelsOf(path, vocab),
+    origin: originOf(path),
     target: { kind: 'core', path, label: name, vocab, selected: idsOf(path), single },
   });
   const fact = (field: 'tagline' | 'description', name: string): ValueCard => ({
     key: `business.${field}`,
     name,
     content: projection?.business?.[field] ?? '',
+    origin: projection?.businessOrigins?.[field],
     target: { kind: 'business', field, label: name, text: projection?.business?.[field] ?? '' },
   });
 
@@ -200,6 +215,7 @@ export function AboutGroup({
       key: 'business.industry',
       name: 'Industry',
       content: projection?.industryLabel ?? '',
+      origin: projection?.businessOrigins?.industry,
       target: {
         kind: 'business',
         field: 'industry',
@@ -209,8 +225,8 @@ export function AboutGroup({
       },
     },
     fact('description', 'Products / Services'),
-    prose('strategy.targetAudience', 'Audience'),
-    prose('strategy.positioning', 'Positioning'),
+    prose('strategy.targetAudience', 'Audience', 'audience'),
+    prose('strategy.positioning', 'Positioning', 'positioning'),
     prose('strategy.mission', 'Mission'),
     choices('strategy.personality', 'Personality', 'personality'),
     choices('voice.tone', 'Tone', 'tone', true),
@@ -278,6 +294,9 @@ export function AboutGroup({
             >
               <span className="about-card-name">{card.name}</span>
               <span className="about-card-content">{card.content}</span>
+              {card.origin && card.content ? (
+                <span className="about-card-origin">{card.origin}</span>
+              ) : null}
             </button>
           ))}
           {sections.map((section) => (

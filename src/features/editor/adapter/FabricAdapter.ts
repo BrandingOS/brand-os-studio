@@ -9,9 +9,11 @@
 // Single-page scope for Phase 1. Multi-page + master pages land in Phase 2.
 
 import {
+  ActiveSelection,
   Canvas,
   Line,
   Textbox,
+  util,
   type FabricObject,
   type TPointerEventInfo,
 } from 'fabric';
@@ -21,6 +23,7 @@ import type {
   Layer,
   Page,
   TextLayer,
+  Transform,
 } from '@/features/editor/schema';
 
 // node-side crypto.randomUUID is enough for our test/dev uses; in browsers
@@ -50,8 +53,11 @@ import {
   findLayer,
   getLayerId,
   layerToFabric,
+  findPageSheet,
   renderPage,
   SELECTION_BORDER_COLOR,
+  SELECTION_HANDLE_COLOR,
+  SELECTION_HANDLE_STROKE,
   SELECTION_MARQUEE_FILL,
 } from './layerMapping';
 import { transformLayersForVariant } from './duplicatePageVariant';
@@ -99,6 +105,35 @@ export class FabricAdapter implements EditorAdapter {
   private suppressChange = false;
 
   /**
+   * Viewport mode — see `renderPage`'s `viewport` option.
+   *
+   * Null means the pre-Studio behaviour: the canvas is sized to the
+   * page and zoom is somebody else's problem (the old shell scaled a
+   * DOM wrapper). Non-null means the canvas is sized to the visible
+   * region and `viewportTransform` owns zoom + pan, which is what
+   * gives constant-size selection handles and crisp text at any zoom.
+   */
+  /**
+   * A selection asked for before its objects finished loading. Applied
+   * by `flushPendingSelection` once they exist.
+   */
+  private pendingSelection: string[] | null = null;
+
+  private viewport: { width: number; height: number } | null = null;
+  /**
+   * Has the canvas actually been PAINTED in viewport mode? Distinct from
+   * `viewport !== null`, which only means a size has been recorded.
+   */
+  private viewportRendered = false;
+  /** Overlapping `exportAs` calls — see `frameForExport`. */
+  private exportDepth = 0;
+  /** Pending coalesced publish for a continuous gesture. */
+  private continuousFrame: number | null = null;
+  private zoom = 1;
+  private panX = 0;
+  private panY = 0;
+
+  /**
    * Monotonic counter that invalidates in-flight async canvas work
    * (image / svg / logo loads). Bumped at the start of every
    * `renderActivePage` and every `updateLayer` recreate. The async
@@ -140,6 +175,9 @@ export class FabricAdapter implements EditorAdapter {
       selectionLineWidth: 1,
     });
 
+    // A viewport size recorded before the canvas existed.
+    if (this.viewport) this.canvas.setDimensions(this.viewport);
+
     this.attachCanvasListeners();
   }
 
@@ -177,12 +215,14 @@ export class FabricAdapter implements EditorAdapter {
     // the canvas; it just needed the token to actually move. Bumping it here
     // makes every in-flight render bail at that guard.
     this.renderToken += 1;
+    this.cancelContinuousSync();
 
     // Local state is cleared SYNCHRONOUSLY: `unmount()` must leave the adapter
     // unusable immediately, regardless of when disposal finishes.
     this.canvas = null;
     this.canvasEl = null;
     this.container = null;
+    this.viewportRendered = false;
     this.fabricByLayerId.clear();
     this.guideLines = [];
     this.changeHandlers.clear();
@@ -477,10 +517,18 @@ export class FabricAdapter implements EditorAdapter {
     const page = this.requirePage(pageId);
     page.layers.push(clone(layer));
     if (this.isActiveSurface(pageId)) {
+      // Token-guarded like every other async canvas write. Without it
+      // an insert racing a full re-render added its object to a canvas
+      // that had just been cleared and rebuilt — the one async path in
+      // the adapter that was missing the guard.
+      const token = ++this.renderToken;
       void layerToFabric(layer, this.brand).then((obj) => {
-        this.canvas?.add(obj);
+        if (!this.canvas || token !== this.renderToken) return;
+        if (this.fabricByLayerId.has(layer.id)) return;
+        this.canvas.add(obj);
         this.fabricByLayerId.set(layer.id, obj);
-        this.canvas?.requestRenderAll();
+        this.canvas.requestRenderAll();
+        this.flushPendingSelection();
       });
     }
     this.commitToHistory();
@@ -521,9 +569,10 @@ export class FabricAdapter implements EditorAdapter {
             if (token !== this.renderToken) return;
             if (this.fabricByLayerId.has(layerId)) return;
             this.canvas.add(newObj);
-            this.canvas.moveObjectTo(newObj, idx);
             this.fabricByLayerId.set(layerId, newObj);
+            this.canvas.moveObjectTo(newObj, this.canvasIndexFor(idx));
             this.canvas.requestRenderAll();
+            this.flushPendingSelection();
           });
         } else {
           this.canvas?.requestRenderAll();
@@ -573,11 +622,30 @@ export class FabricAdapter implements EditorAdapter {
     if (this.isActiveSurface(pageId)) {
       const obj = this.fabricByLayerId.get(layerId);
       if (obj && this.canvas) {
-        this.canvas.moveObjectTo(obj, newIndex);
+        this.canvas.moveObjectTo(obj, this.canvasIndexFor(newIndex));
       }
     }
     this.commitToHistory();
     this.emitChange();
+  }
+
+  /**
+   * Translate a LAYER index into a CANVAS index.
+   *
+   * The canvas holds more than the page's layers: in viewport mode the
+   * page sheet sits at the bottom, and a page with a master carries its
+   * overlay objects below the editable ones. Passing a layer index
+   * straight to `moveObjectTo` therefore put the layer N positions too
+   * low, which reads as "send to front did nothing" on any page with a
+   * master.
+   */
+  private canvasIndexFor(layerIndex: number): number {
+    if (!this.canvas) return layerIndex;
+    const objects = this.canvas.getObjects();
+    const owned = new Set(this.fabricByLayerId.values());
+    let base = 0;
+    while (base < objects.length && !owned.has(objects[base])) base += 1;
+    return base + layerIndex;
   }
 
   // ─── Cross-page bulk mutation (Phase 3 step 4b) ───────────────────────
@@ -671,11 +739,26 @@ export class FabricAdapter implements EditorAdapter {
     const objs = layerIds
       .map((id) => this.fabricByLayerId.get(id))
       .filter((o): o is FabricObject => o != null);
+    if (objs.length < layerIds.length) {
+      // Some of these layers have no Fabric object YET — `layerToFabric`
+      // is async for images, SVGs and logos, so a selection issued
+      // straight after `addLayer` finds nothing and silently does
+      // nothing. That is why inserting an image left it unselected and
+      // the contextual toolbar empty. Remember the intent and apply it
+      // when the object lands.
+      this.pendingSelection = [...layerIds];
+    } else {
+      this.pendingSelection = null;
+    }
     if (objs.length === 1) {
       this.canvas.setActiveObject(objs[0]);
     } else if (objs.length > 1) {
-      // Multi-select via ActiveSelection requires more setup; defer to Phase 2.
-      this.canvas.setActiveObject(objs[0]);
+      // A real multi-selection. Selecting only objs[0] (what this did
+      // before) meant "Select all" and marquee-then-act silently
+      // operated on one layer.
+      const selection = new ActiveSelection(objs, { canvas: this.canvas });
+      styleSelectionChrome(selection);
+      this.canvas.setActiveObject(selection);
     }
     this.canvas.requestRenderAll();
   }
@@ -685,16 +768,29 @@ export class FabricAdapter implements EditorAdapter {
   undo(): void {
     const prev = this.history.undo();
     if (!prev) return;
-    this.doc = clone(prev);
-    this.activePageId = this.doc.pages[0]?.id ?? null;
-    void this.renderActivePage().then(() => this.emitChange());
+    this.restoreSnapshot(prev);
   }
 
   redo(): void {
     const next = this.history.redo();
     if (!next) return;
-    this.doc = clone(next);
-    this.activePageId = this.doc.pages[0]?.id ?? null;
+    this.restoreSnapshot(next);
+  }
+
+  /**
+   * Adopt a history snapshot and repaint.
+   *
+   * Keeps the user where they are. This used to reset the active page
+   * to `pages[0]`, so undoing an edit on page 7 of a deck teleported
+   * you to page 1 — the correction arrived somewhere you could not see
+   * it, which reads as "undo did something random". The page is only
+   * re-homed when the snapshot genuinely no longer contains it (undoing
+   * the creation of the page you are standing on).
+   */
+  private restoreSnapshot(snapshot: BrandOSDocument): void {
+    this.doc = clone(snapshot);
+    const stillThere = this.doc.pages.some((p) => p.id === this.activePageId);
+    if (!stillThere) this.activePageId = this.doc.pages[0]?.id ?? null;
     void this.renderActivePage().then(() => this.emitChange());
   }
 
@@ -711,6 +807,82 @@ export class FabricAdapter implements EditorAdapter {
   async exportAs(options: ExportOptions): Promise<Blob> {
     if (!this.canvas) throw new Error('Not mounted');
     const scale = options.scale ?? 1;
+    // In viewport mode the canvas is the WORKSPACE, not the page — a
+    // raster of it would be the artboard floating in grey with a drop
+    // shadow, cropped to whatever the window happened to be. Frame the
+    // page exactly for the duration of the export, then put the user's
+    // view back.
+    const restore = this.frameForExport();
+    try {
+      return await this.rasterize(options, scale);
+    } finally {
+      restore();
+    }
+  }
+
+  /**
+   * Temporarily give the canvas page-sized, page-coloured, untransformed
+   * geometry. Returns the undo. A no-op outside viewport mode.
+   */
+  private frameForExport(): () => void {
+    const canvas = this.canvas;
+    if (!canvas || !this.viewport) return () => undefined;
+    const page =
+      this.doc?.pages.find((p) => p.id === this.activePageId) ?? this.doc?.pages[0];
+    if (!page) return () => undefined;
+
+    // REENTRANT. Two exports can overlap — a thumbnail is rasterized on
+    // every save, and `toDataURL` is followed by an awaited fetch — and
+    // the second would capture the FIRST one's temporary page-sized
+    // geometry as "what to restore". The canvas then stayed page-sized
+    // after both finished, leaving the artboard drawn at the wrong scale
+    // and clipped by the workspace. Only the outermost frame saves and
+    // restores; the inner ones are no-ops.
+    this.exportDepth += 1;
+    if (this.exportDepth > 1) {
+      return () => {
+        this.exportDepth -= 1;
+      };
+    }
+
+    const prevWidth = canvas.getWidth();
+    const prevHeight = canvas.getHeight();
+    const prevBackground = canvas.backgroundColor;
+    const prevClip = canvas.clipPath;
+    const sheet = findPageSheet(canvas);
+    const sheetWasVisible = sheet?.visible ?? false;
+
+    // `excludeFromExport` is honoured by toObject/toSVG but NOT by
+    // toDataURL, so the sheet has to be hidden by hand or its shadow
+    // paints into the artwork.
+    if (sheet) sheet.visible = false;
+    canvas.clipPath = undefined;
+    canvas.backgroundColor =
+      typeof page.background === 'string' ? page.background : '#ffffff';
+    canvas.setDimensions({ width: page.width, height: page.height });
+    canvas.setViewportTransform([1, 0, 0, 1, 0, 0]);
+    canvas.renderAll();
+
+    return () => {
+      this.exportDepth -= 1;
+      if (sheet) sheet.visible = sheetWasVisible;
+      canvas.clipPath = prevClip;
+      canvas.backgroundColor = prevBackground;
+      // Restore to the VIEWPORT, not to whatever the canvas happened to
+      // measure when the export began. A thumbnail is rasterized on
+      // every save, and one can start before the first viewport render
+      // has landed — putting back the captured page-sized geometry left
+      // the artboard drawn at the wrong scale with nothing to correct
+      // it, because the workspace had not resized and the observer
+      // stayed quiet. The viewport is the truth; `prevWidth` is only a
+      // fallback for a canvas that was never in viewport mode.
+      canvas.setDimensions(this.viewport ?? { width: prevWidth, height: prevHeight });
+      this.applyViewportTransform();
+    };
+  }
+
+  private async rasterize(options: ExportOptions, scale: number): Promise<Blob> {
+    if (!this.canvas) throw new Error('Not mounted');
 
     if (options.format === 'png' || options.format === 'jpg') {
       const dataUrl = this.canvas.toDataURL({
@@ -753,6 +925,99 @@ export class FabricAdapter implements EditorAdapter {
 
   // ─── Internal: rendering & event wiring ───────────────────────────────
 
+  // ─── Viewport (opt-in) ────────────────────────────────────────────────
+
+  /**
+   * Put the canvas into viewport mode at the given visible size, and
+   * re-render so the page becomes a sheet inside it.
+   *
+   * Idempotent: calling it again with a new size only resizes.
+   */
+  async enableViewport(width: number, height: number): Promise<void> {
+    this.viewport = {
+      width: Math.max(1, Math.round(width)),
+      height: Math.max(1, Math.round(height)),
+    };
+    // The shell measures its workspace as soon as it lays out, which can
+    // be BEFORE `EditorCanvasMount`'s effect has awaited `mount()`. The
+    // size is recorded either way and `mount` applies it — an early call
+    // must not be the one that decides viewport mode is set up, or the
+    // canvas keeps the page-sized geometry from `loadDocument` for ever
+    // and the artboard is drawn at the wrong size, clipped. That raced
+    // on window size: it looked right at some widths and not others.
+    const canvas = this.canvas;
+    if (!canvas) return;
+    canvas.setDimensions(this.viewport);
+    if (!this.viewportRendered) await this.renderActivePage();
+    this.applyViewportTransform();
+  }
+
+  /** A viewport size has been recorded. */
+  isViewportEnabled(): boolean {
+    return this.viewport !== null;
+  }
+
+  /**
+   * The canvas is actually PAINTED in viewport mode.
+   *
+   * Different from `isViewportEnabled`, and the difference is the whole
+   * point: a size recorded before the document loaded leaves the canvas
+   * still page-sized. The shell re-applies until this is true.
+   */
+  isViewportActive(): boolean {
+    return this.viewportRendered;
+  }
+
+  /** Zoom + pan, in one write. Pan is in SCREEN pixels. */
+  setViewportTransform(zoom: number, panX: number, panY: number): void {
+    this.zoom = zoom;
+    this.panX = panX;
+    this.panY = panY;
+    this.applyViewportTransform();
+  }
+
+  getViewportTransform(): { zoom: number; panX: number; panY: number } {
+    return { zoom: this.zoom, panX: this.panX, panY: this.panY };
+  }
+
+  /** The active page's dimensions — what the viewport has to frame. */
+  getPageSize(): { width: number; height: number } {
+    const page = this.doc?.pages.find((p) => p.id === this.activePageId) ?? this.doc?.pages[0];
+    return {
+      width: page?.width ?? DEFAULT_PAGE_WIDTH,
+      height: page?.height ?? DEFAULT_PAGE_HEIGHT,
+    };
+  }
+
+  /** Screen (canvas-relative) point → document coordinates. */
+  screenToDocument(x: number, y: number): { x: number; y: number } {
+    return { x: (x - this.panX) / this.zoom, y: (y - this.panY) / this.zoom };
+  }
+
+  /**
+   * Re-apply a selection that was asked for before its objects existed.
+   * Called from every async canvas-add path.
+   */
+  private flushPendingSelection(): void {
+    const wanted = this.pendingSelection;
+    if (!wanted) return;
+    if (!wanted.every((id) => this.fabricByLayerId.has(id))) return;
+    this.pendingSelection = null;
+    this.setSelection(wanted);
+    this.emitSelection();
+  }
+
+  private styleActiveSelection(): void {
+    const active = this.canvas?.getActiveObject();
+    if (active && !getLayerId(active)) styleSelectionChrome(active);
+  }
+
+  private applyViewportTransform(): void {
+    if (!this.canvas || !this.viewport) return;
+    this.canvas.setViewportTransform([this.zoom, 0, 0, this.zoom, this.panX, this.panY]);
+    this.canvas.requestRenderAll();
+  }
+
   private async renderActivePage(): Promise<void> {
     if (!this.canvas || !this.doc) return;
     // Bump the render token first so any in-flight partial-recreate
@@ -762,6 +1027,13 @@ export class FabricAdapter implements EditorAdapter {
     // bails before mutating the canvas.
     const token = ++this.renderToken;
     const isCancelled = () => token !== this.renderToken;
+    // Captured NOW, because `renderPage` awaits every image load before
+    // it touches the canvas: reading `this.viewport` again afterwards
+    // would report whatever it had become in the meantime. A render that
+    // began before viewport mode was requested would then mark itself as
+    // having painted in viewport mode, the shell would stop re-applying,
+    // and the artboard would keep page-sized geometry for ever.
+    const viewport = this.viewport;
     // In master-edit mode the canvas mirrors the master itself — its
     // layers become the editable surface. Otherwise render the active
     // page (with master overlay if it has one).
@@ -772,9 +1044,13 @@ export class FabricAdapter implements EditorAdapter {
         editingMaster: true,
         brand: this.brand,
         isCancelled,
+        viewport: viewport ?? undefined,
       });
       if (isCancelled()) return;
       this.fabricByLayerId = result;
+      this.viewportRendered = viewport !== null;
+      this.applyViewportTransform();
+      if (this.needsViewportRepaint(viewport)) await this.renderActivePage();
       return;
     }
     if (!this.activePageId) return;
@@ -784,9 +1060,34 @@ export class FabricAdapter implements EditorAdapter {
       editingMaster: false,
       brand: this.brand,
       isCancelled,
+      viewport: viewport ?? undefined,
     });
     if (isCancelled()) return;
     this.fabricByLayerId = result;
+    this.viewportRendered = viewport !== null;
+    this.applyViewportTransform();
+    this.flushPendingSelection();
+    if (this.needsViewportRepaint(viewport)) await this.renderActivePage();
+  }
+
+  /**
+   * Was viewport mode turned on WHILE this render was in flight?
+   *
+   * `renderPage` awaits every image and logo before it touches the
+   * canvas, so a render that began in page-sized mode can land long
+   * after the shell asked for a viewport — and it lands with page-sized
+   * geometry, leaving the artboard drawn at the wrong scale and clipped.
+   * Nothing would ask again: the workspace has not resized, so the
+   * observer stays quiet.
+   *
+   * Reconciling here makes the race unwinnable instead of unlikely. It
+   * cannot loop: the second pass captures the viewport that is now set,
+   * so the condition is false for it.
+   */
+  private needsViewportRepaint(
+    renderedWith: { width: number; height: number } | null,
+  ): boolean {
+    return renderedWith === null && this.viewport !== null;
   }
 
   /**
@@ -823,8 +1124,18 @@ export class FabricAdapter implements EditorAdapter {
     canvas.on('object:rotating', (e) => this.onObjectModified(e));
     canvas.on('object:modified', (e) => this.onObjectModifiedDiscrete(e));
     canvas.on('text:changed', (e) => this.onTextChanged(e));
-    canvas.on('selection:created', () => this.emitSelection());
-    canvas.on('selection:updated', () => this.emitSelection());
+    // A marquee-drawn multi-selection is an ActiveSelection Fabric
+    // builds itself, so it arrives wearing Fabric's default royal blue
+    // while every individual object wears our purple. Restyle it as it
+    // appears rather than leaving two selection languages on one canvas.
+    canvas.on('selection:created', () => {
+      this.styleActiveSelection();
+      this.emitSelection();
+    });
+    canvas.on('selection:updated', () => {
+      this.styleActiveSelection();
+      this.emitSelection();
+    });
     canvas.on('selection:cleared', () => this.emitSelection());
     canvas.on('mouse:up', () => this.clearGuides());
   }
@@ -857,19 +1168,92 @@ export class FabricAdapter implements EditorAdapter {
     const found = findLayer(this.doc, id);
     if (!found || found.layer.kind !== 'text') return;
     (found.layer as TextLayer).text = target.text ?? '';
-    this.snapshotToHistory();
-    this.emitChange();
+    // Typing is continuous too — a keystroke must not cost two clones
+    // of the document.
+    this.scheduleContinuousSync();
   }
 
   private syncLayerFromFabric(obj: FabricObject, discrete: boolean): void {
+    if (!this.doc) return;
+
+    // A multi-selection is a Fabric ActiveSelection: a transient group
+    // that owns the drag, carries no `brandosId`, and re-expresses its
+    // members' coordinates RELATIVE to its own centre. Reading the id
+    // off it finds nothing — which is why, before this, dragging two
+    // or more layers moved them on screen and wrote NOTHING to the
+    // document. The move survived until the next render and then
+    // silently reverted.
+    //
+    // Fan out to the members instead, reading each one's ABSOLUTE
+    // transform back out of the selection's matrix.
+    const members = selectionMembers(obj);
+    if (members) {
+      let wrote = false;
+      for (const child of members) {
+        wrote = this.writeTransform(child, absoluteTransform(child)) || wrote;
+      }
+      if (!wrote) return;
+      this.afterGeometryWrite(discrete);
+      return;
+    }
+
+    if (!this.writeTransform(obj, fabricToTransform(obj))) return;
+    this.afterGeometryWrite(discrete);
+  }
+
+  /**
+   * Publish a geometry write.
+   *
+   * A DISCRETE write (the end of a gesture) is published immediately. A
+   * CONTINUOUS one — every pointer frame of a drag, resize or rotate —
+   * is coalesced to once per animation frame, because publishing means
+   * two deep clones of the WHOLE document: one for the history snapshot
+   * and one for the change event. At 40 layers that is invisible; on a
+   * real deck it was the stall. Fabric paints the drag itself, so
+   * nothing downstream needs to hear about it more often than the screen
+   * refreshes.
+   */
+  private afterGeometryWrite(discrete: boolean): void {
+    if (discrete) {
+      this.cancelContinuousSync();
+      this.commitToHistory();
+      this.emitChange();
+      return;
+    }
+    this.scheduleContinuousSync();
+  }
+
+  private scheduleContinuousSync(): void {
+    if (this.continuousFrame !== null) return;
+    const run = () => {
+      this.continuousFrame = null;
+      this.snapshotToHistory();
+      this.emitChange();
+    };
+    this.continuousFrame =
+      typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(run)
+        : (setTimeout(run, 16) as unknown as number);
+  }
+
+  private cancelContinuousSync(): void {
+    if (this.continuousFrame === null) return;
+    if (typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.continuousFrame);
+    } else {
+      clearTimeout(this.continuousFrame as unknown as NodeJS.Timeout);
+    }
+    this.continuousFrame = null;
+  }
+
+  /** Write geometry onto the mirror layer. Returns false if unmatched. */
+  private writeTransform(obj: FabricObject, transform: Transform): boolean {
     const id = getLayerId(obj);
-    if (!id || !this.doc) return;
+    if (!id || !this.doc) return false;
     const found = findLayer(this.doc, id);
-    if (!found) return;
-    found.layer.transform = fabricToTransform(obj);
-    if (discrete) this.commitToHistory();
-    else this.snapshotToHistory();
-    this.emitChange();
+    if (!found) return false;
+    found.layer.transform = transform;
+    return true;
   }
 
   private emitChange(): void {
@@ -983,7 +1367,78 @@ export class FabricAdapter implements EditorAdapter {
 // ─── Helpers ────────────────────────────────────────────────────────────
 
 function clone<T>(value: T): T {
+  // structuredClone is ~2-3x faster than a JSON round-trip and keeps
+  // Date/Map/NaN intact. This is the hottest function in the adapter —
+  // history and every change emit go through it — so the difference is
+  // felt during a drag. JSON stays as the fallback for environments
+  // without it (older jsdom).
+  if (typeof structuredClone === 'function') {
+    try {
+      return structuredClone(value);
+    } catch {
+      /* non-cloneable payload — fall through */
+    }
+  }
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/**
+ * The members of a Fabric ActiveSelection, or null when `obj` is an
+ * ordinary object.
+ *
+ * Detected structurally rather than by `instanceof ActiveSelection` so
+ * the adapter keeps working against the `vi.mock('fabric')` stand-in the
+ * jsdom test project uses, which has no such class.
+ */
+/** The same selection chrome `baseProps` gives an individual layer. */
+function styleSelectionChrome(obj: FabricObject): void {
+  obj.set({
+    borderColor: SELECTION_BORDER_COLOR,
+    cornerColor: SELECTION_HANDLE_COLOR,
+    cornerStrokeColor: SELECTION_HANDLE_STROKE,
+    cornerStyle: 'circle',
+    transparentCorners: false,
+    cornerSize: 12,
+    borderScaleFactor: 1.5,
+  });
+}
+
+function selectionMembers(obj: FabricObject): FabricObject[] | null {
+  if (getLayerId(obj)) return null;
+  const maybe = obj as FabricObject & { _objects?: FabricObject[]; type?: string };
+  if (maybe.type !== 'activeselection' && maybe.type !== 'activeSelection') return null;
+  const objs = maybe._objects;
+  return Array.isArray(objs) && objs.length > 0 ? objs : null;
+}
+
+/**
+ * A child's transform in DOCUMENT space.
+ *
+ * Inside an ActiveSelection a child's own `left`/`top` are relative to
+ * the selection's centre, so `fabricToTransform` would record wherever
+ * it happens to sit within the marquee. `calcTransformMatrix()` folds in
+ * every ancestor transform; decomposing it gives the absolute centre,
+ * and Fabric rotates about the object's origin (top-left here), so the
+ * corner is the centre minus the half-diagonal rotated by the angle.
+ */
+function absoluteTransform(child: FabricObject): Transform {
+  const d = util.qrDecompose(child.calcTransformMatrix());
+  const width = child.width ?? 0;
+  const height = child.height ?? 0;
+  const w = (width * d.scaleX) / 2;
+  const h = (height * d.scaleY) / 2;
+  const rad = (d.angle * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: d.translateX - (w * cos - h * sin),
+    y: d.translateY - (w * sin + h * cos),
+    width,
+    height,
+    rotation: d.angle,
+    scaleX: d.scaleX,
+    scaleY: d.scaleY,
+  };
 }
 
 /**

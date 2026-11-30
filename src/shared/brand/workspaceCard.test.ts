@@ -9,6 +9,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   brandCardFace,
+  brandCardGrounds,
+  brandCardPairings,
   brandCardLabel,
   hasProjectLabel,
   mergeWorkspaceCard,
@@ -326,5 +328,174 @@ describe('a logo that is more than one colour', () => {
     const b = { ...kaafex(), workspaceCard: { logoRole: 'primary' } } as Brand;
     const face = brandCardFace(b, { 'lockup.svg': twoTone });
     expect(face.logoUrl).toBe('lockup.svg');
+  });
+});
+
+describe('a ground the user chose by hand', () => {
+  /** A brand carrying exactly the logo roles named. */
+  const withRoles = (roles: Record<string, string>, primaryColor = '#EF4444'): Brand =>
+    brand({
+      primaryColor,
+      brandAssets: Object.entries(roles).map(([role, url]) => ({
+        id: `asset-${role}`,
+        kind: 'logo',
+        name: role,
+        formats: { svg: { url, size: 1 } },
+        tags: [],
+      })),
+      logoSystem: {
+        primary: roles.primary ? { assetId: 'asset-primary' } : undefined,
+        iconmark: roles.iconmark ? { assetId: 'asset-iconmark' } : undefined,
+        mono: { white: roles.monoWhite ? { assetId: 'asset-monoWhite' } : undefined },
+      },
+    } as Partial<Brand>);
+
+  it('is used exactly as given, even where the measurement would have moved it', () => {
+    // The case the control exists for: one variant, inked in the brand's own
+    // colour, on that colour. Left alone the ground moves (the test above pins
+    // that). Asked for, it must not — the person looking at the card said this
+    // is the pairing they want.
+    const face = brandCardFace(
+      withRoles({ primary: 'primary.svg' }, '#EF4444'),
+    );
+    expect(face.background.toLowerCase()).not.toBe('#ef4444');
+
+    const chosen = brandCardFace({
+      ...withRoles({ primary: 'primary.svg' }, '#EF4444'),
+      workspaceCard: { coverBackground: '#EF4444' },
+    } as Brand);
+    expect(chosen.background).toBe('#EF4444');
+    expect(chosen.logoUrl).toBe('primary.svg');
+  });
+
+  it('honours the chosen logo on the chosen ground', () => {
+    const face = brandCardFace({
+      ...withRoles({ primary: 'primary.svg', monoWhite: 'white.svg' }, '#EF4444'),
+      workspaceCard: { coverBackground: '#101010', logoRole: 'mono.white' },
+    } as Brand);
+    expect(face.background).toBe('#101010');
+    expect(face.logoUrl).toBe('white.svg');
+  });
+
+  it('reads the letter against the chosen ground when the brand owns no logo', () => {
+    const face = brandCardFace({
+      ...brand({ name: 'Acme' }),
+      workspaceCard: { coverBackground: '#ffffff' },
+    } as Brand);
+    expect(face.background).toBe('#ffffff');
+    expect(face.letter).toBe('A');
+    expect(contrastRatio(face.color, '#ffffff')).toBeGreaterThan(4.5);
+  });
+
+  it('changes nothing when it is absent', () => {
+    const auto = brandCardFace(withRoles({ monoWhite: 'white.svg' }, '#EF4444'));
+    expect(auto.background.toLowerCase()).toBe('#ef4444');
+    expect(auto.logoUrl).toBe('white.svg');
+  });
+});
+
+describe('the grounds the picker offers', () => {
+  it('leads with the brand’s own colours, named', () => {
+    const grounds = brandCardGrounds(
+      brand({
+        primaryColor: '#EF4444',
+        colorSystem: {
+          primary: { hex: '#EF4444', name: 'Signal Red' },
+          secondary: { hex: '#1D4ED8' },
+        },
+      } as Partial<Brand>),
+    );
+    expect(grounds[0]).toEqual({ hex: '#EF4444', name: 'Signal Red' });
+    expect(grounds[1]).toEqual({ hex: '#1D4ED8', name: 'Secondary' });
+  });
+
+  it('always offers the two grounds the automatic rule reaches for', () => {
+    // Without these the manual list could not express the answer that fixes an
+    // invisible logo most often, and the control would be weaker than the
+    // measurement it overrules.
+    const grounds = brandCardGrounds(brand({ primaryColor: '#EF4444' }));
+    expect(grounds.map((g) => g.name)).toContain('Dark');
+    expect(grounds.map((g) => g.name)).toContain('Light');
+  });
+
+  it('never offers the same colour twice', () => {
+    const grounds = brandCardGrounds(
+      brand({ primaryColor: '#EF4444', secondaryColor: '#ef4444' }),
+    );
+    const seen = grounds.map((g) => g.hex.toLowerCase());
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+});
+
+describe('the pairings shuffle steps through', () => {
+  it('leads with what the card would have chosen on its own', () => {
+    const subject = brand({
+      primaryColor: '#0B1F5B',
+      brandAssets: [
+        {
+          id: 'a-white',
+          kind: 'logo',
+          name: 'mono.white',
+          formats: { svg: { url: 'https://cdn/white.svg', size: 1 } },
+          tags: [],
+        },
+      ],
+      logoSystem: { mono: { white: { assetId: 'a-white' } } },
+    } as Partial<Brand>);
+
+    const pairings = brandCardPairings(subject);
+    const face = brandCardFace(subject);
+    // The head of the list IS the automatic answer, so everything after it is a
+    // real alternative rather than a random draw.
+    expect(pairings[0].coverBackground.toLowerCase()).toBe(face.background.toLowerCase());
+    expect(pairings[0].logoUrl).toBe(face.logoUrl);
+  });
+
+  it('offers only pairings that can be seen', () => {
+    const subject = brand({
+      primaryColor: '#EF4444',
+      brandAssets: [
+        {
+          id: 'a-white',
+          kind: 'logo',
+          name: 'mono.white',
+          formats: { svg: { url: 'https://cdn/white.svg', size: 1 } },
+          tags: [],
+        },
+      ],
+      logoSystem: { mono: { white: { assetId: 'a-white' } } },
+    } as Partial<Brand>);
+
+    // White artwork is one flat colour, so it either reads on a ground or
+    // loses all of it — there is no partial tier to fall into, and every
+    // ground offered here has to be one white can actually be seen on.
+    for (const p of brandCardPairings(subject)) {
+      expect(contrastRatio('#ffffff', p.coverBackground)).toBeGreaterThanOrEqual(2.2);
+    }
+  });
+
+  it('still offers something when nothing reads anywhere', () => {
+    // A single mark inked in the brand's own colour, on a palette built from
+    // that colour. A control that does nothing on exactly the brands that need
+    // it most would be worse than no control.
+    const subject = brand({
+      primaryColor: '#EF4444',
+      brandAssets: [
+        {
+          id: 'a-primary',
+          kind: 'logo',
+          name: 'primary',
+          formats: { svg: { url: 'https://cdn/primary.svg', size: 1 } },
+          tags: [],
+        },
+      ],
+      logoSystem: { primary: { assetId: 'a-primary' } },
+    } as Partial<Brand>);
+
+    expect(brandCardPairings(subject).length).toBeGreaterThan(0);
+  });
+
+  it('and nothing at all for a brand with no logo', () => {
+    expect(brandCardPairings(brand({ primaryColor: '#EF4444' }))).toEqual([]);
   });
 });
