@@ -115,7 +115,15 @@ async function logoItems(logo: LogoSource, system: BrandSystem): Promise<Array<{
 }
 
 export async function commitBrand(
-  input: { logo: LogoSource; context: BrandContext; system: BrandSystem },
+  input: {
+    logo: LogoSource;
+    context: BrandContext;
+    system: BrandSystem;
+    /** A path whose value a caller knows better than the system implies (the Director names its own colours). */
+    values?: Partial<Record<CoreFieldPath, unknown>>;
+    /** The line under the name. Written here, BEFORE finishing: finish is the last refresh of the live brand, and a fact saved after it is missing from Setup and lost on its first save. */
+    tagline?: string;
+  },
   deps: CommitDeps,
 ): Promise<CommitResult> {
   const { logo, context, system } = input;
@@ -146,17 +154,18 @@ export async function commitBrand(
   deps.onStep?.('Writing colours, type and voice');
   for (const w of coreWrites(system, context)) {
     try {
-      await editAsUser(created.id, w.path, w.value, deps.actor);
+      await editAsUser(created.id, w.path, input.values?.[w.path] ?? w.value, deps.actor);
     } catch {
       notSaved.push(w.label);
     }
   }
-  if (context.industry) {
+  const facts = { ...(context.industry ? { industry: context.industry } : {}), ...(input.tagline ? { tagline: input.tagline } : {}) };
+  if (Object.keys(facts).length) {
     try {
-      const failed = await saveBusinessFact(created.id, { industry: context.industry });
+      const failed = await saveBusinessFact(created.id, facts);
       notSaved.push(...failed);
     } catch {
-      notSaved.push('industry');
+      notSaved.push('your business details');
     }
   }
 

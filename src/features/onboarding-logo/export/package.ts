@@ -21,6 +21,7 @@
  * and the deck are the same builders the Brand Kit exports with, so this
  * package and a later Brand Kit export describe the brand identically.
  */
+import { latinize } from '@/shared/brand/latinize';
 import type { Brand } from '@/shared/types/brand';
 import type { DeckContent } from '@/features/brandkit/content';
 import { labelOf } from '@/features/onboarding/bridge/v4Bridge';
@@ -114,7 +115,7 @@ export async function pngToPdf(png: Blob): Promise<Blob> {
 }
 
 export function slugify(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'brand';
+  return latinize(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'brand';
 }
 
 /* ── Colour ────────────────────────────────────────────────────────── */

@@ -138,6 +138,7 @@ export function CreateScreen() {
   };
 
   const setupHref = then ? `/onboard-brand?then=${encodeURIComponent(then)}` : '/onboard-brand';
+  const inventHref = then ? `/onboard-brand/invent?then=${encodeURIComponent(then)}` : '/onboard-brand/invent';
   const logoHref = then ? `/onboard-brand/logo?then=${encodeURIComponent(then)}` : '/onboard-brand/logo';
 
   return (
@@ -148,6 +149,7 @@ export function CreateScreen() {
         <div className="flow-switches">
           <FlowSwitch to={setupHref} prefix="Already have a brand?" emphasis="Upload it" />
           <FlowSwitch to={logoHref} prefix="Have a logo?" emphasis="Start from it" />
+          <FlowSwitch to={inventHref} prefix="Only have a name?" emphasis="Let us invent it" />
         </div>
         <StepDots current={step} />
       </header>

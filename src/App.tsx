@@ -32,6 +32,7 @@ const BrandPreviewPage = lazy(() => import("./pages/onboarding/preview"));
 const OnboardBrandPage = lazy(() => import("./pages/onboard-brand"));
 const OnboardBrandCreatePage = lazy(() => import("./pages/onboard-brand/create"));
 const OnboardBrandLogoPage = lazy(() => import("./pages/onboard-brand/logo"));
+const OnboardBrandInventPage = lazy(() => import("./pages/onboard-brand/invent"));
 // v2 brand-scoped tabs — the 5 tabs always live inside a brand under /b/:slug/*.
 // See docs/ux-v2/PLAN.md for the full restructure plan.
 const BrandSetupPageV2 = lazy(() => import("./pages/b/[slug]/setup"));
@@ -408,6 +409,13 @@ const App = () => (
           <Route path="/onboard-brand/logo" element={
             <ProtectedRoute>
               <OnboardBrandLogoPage />
+            </ProtectedRoute>
+          } />
+          {/* Brand Director — no logo, no colours, only a name and a sentence.
+              The product invents the whole identity (no AI model). */}
+          <Route path="/onboard-brand/invent" element={
+            <ProtectedRoute>
+              <OnboardBrandInventPage />
             </ProtectedRoute>
           } />
           {/* Review + resume. The slug names a brand that already exists, so

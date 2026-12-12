@@ -103,6 +103,11 @@ describe('Start From Logo', () => {
     expect(saved?.identity.colors.primary.hex.toLowerCase()).toBe(system!.palette.primary.toLowerCase());
     expect(saved?.identity.typography.primary.family).toBe(system!.type.heading);
     expect(saved?.identity.voice.tone).toBe(system!.voice.tone);
+    // These paths had no writer and were dropped without a word.
+    expect(saved?.identity.colors.accent?.hex.toLowerCase()).toBe(system!.palette.accent.toLowerCase());
+    expect(saved?.identity.voice.doList).toEqual(system!.voice.doList);
+    expect(saved?.identity.visualStyle?.cornerStyle).toBe(system!.corner);
+    expect(saved?.identity.rules?.logo?.minSizePx).toBe(system!.logo.minWidthPx);
     expect(saved?.identity.logos.primary?.assetId).toBeTruthy();
     expect(saved?.identity.logos.mono?.white?.assetId).toBeTruthy();
 
@@ -140,7 +145,7 @@ describe('Start From Logo', () => {
     const { sourceFromFile, readLogo } = await import('../engine/logoRead');
     const logo = await sourceFromFile(new File([MARK], 'mark.svg', { type: 'image/svg+xml' }));
     const read = await readLogo(logo);
-    const context = { name: 'Zipco', oneLiner: '', industry: 'retail', audience: 'consumers', positioning: 'everyday', personality: ['friendly'], loveHues: [], avoidHues: [] };
+    const context = { name: 'Zipco', about: '', sources: {}, oneLiner: '', industry: 'retail', audience: 'consumers', positioning: 'everyday', personality: ['friendly'], loveHues: [], avoidHues: [] };
     const system = systemFromDirection(generateDirectionsSync({ read, context })[0], read);
     // No brand and no board: guidelines, deck and board must be reported, not silently dropped.
     const catalog = packageCatalog({ logo, system, context }).filter((d) => d.group !== 'guidelines');

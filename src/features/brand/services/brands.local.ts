@@ -1,3 +1,4 @@
+import { brandSlug } from '@/shared/brand/latinize';
 import type { Brand, CreateBrandInput } from '@/shared/types/brand';
 import { demoBrandIdentity } from '@/data/demo';
 import { raqmBrand } from '@/data/brands/raqm';
@@ -117,7 +118,7 @@ export class LocalBrandsService implements BrandsService {
     // Hyphenated slugs (ONB-06) — "QA Brand" → "qa-brand", the URL
     // convention the rest of the product uses. Existing stored brands
     // keep whatever slug they were created with, so old links survive.
-    return name.toLowerCase().trim().replace(/[^a-zA-Z0-9\s-]/g, '').replace(/[\s_]+/g, '-');
+    return brandSlug(name);
   }
 
   /** Slugs are the URL identity — two brands sharing one makes

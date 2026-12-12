@@ -1,0 +1,369 @@
+{
+ "Abril Fatface": {
+  "latin": {
+   "400": "abril-fatface-latin-400.ttf"
+  }
+ },
+ "Alexandria": {
+  "arabic": {
+   "400": "alexandria-arabic-400.ttf",
+   "700": "alexandria-arabic-700.ttf"
+  },
+  "latin": {
+   "400": "alexandria-latin-400.ttf",
+   "700": "alexandria-latin-700.ttf"
+  }
+ },
+ "Alfa Slab One": {
+  "latin": {
+   "400": "alfa-slab-one-latin-400.ttf"
+  }
+ },
+ "Anton": {
+  "latin": {
+   "400": "anton-latin-400.ttf"
+  }
+ },
+ "Bagel Fat One": {
+  "latin": {
+   "400": "bagel-fat-one-latin-400.ttf"
+  }
+ },
+ "Baloo 2": {
+  "latin": {
+   "700": "baloo-2-latin-700.ttf"
+  }
+ },
+ "Barlow Condensed": {
+  "latin": {
+   "700": "barlow-condensed-latin-700.ttf"
+  }
+ },
+ "Besley": {
+  "latin": {
+   "700": "besley-latin-700.ttf"
+  }
+ },
+ "Big Shoulders Display": {
+  "latin": {
+   "800": "big-shoulders-display-latin-800.ttf"
+  }
+ },
+ "Big Shoulders Stencil Display": {
+  "latin": {
+   "800": "big-shoulders-stencil-display-latin-800.ttf"
+  }
+ },
+ "Bodoni Moda": {
+  "latin": {
+   "600": "bodoni-moda-latin-600.ttf"
+  }
+ },
+ "Bowlby One": {
+  "latin": {
+   "400": "bowlby-one-latin-400.ttf"
+  }
+ },
+ "Bricolage Grotesque": {
+  "latin": {
+   "600": "bricolage-grotesque-latin-600.ttf",
+   "800": "bricolage-grotesque-latin-800.ttf"
+  }
+ },
+ "Cairo": {
+  "arabic": {
+   "400": "cairo-arabic-400.ttf",
+   "800": "cairo-arabic-800.ttf"
+  },
+  "latin": {
+   "400": "cairo-latin-400.ttf",
+   "800": "cairo-latin-800.ttf"
+  }
+ },
+ "Calistoga": {
+  "latin": {
+   "400": "calistoga-latin-400.ttf"
+  }
+ },
+ "Caprasimo": {
+  "latin": {
+   "400": "caprasimo-latin-400.ttf"
+  }
+ },
+ "Caveat": {
+  "latin": {
+   "600": "caveat-latin-600.ttf"
+  }
+ },
+ "Cormorant Garamond": {
+  "latin": {
+   "600": "cormorant-garamond-latin-600.ttf"
+  }
+ },
+ "Dela Gothic One": {
+  "latin": {
+   "400": "dela-gothic-one-latin-400.ttf"
+  }
+ },
+ "DM Mono": {
+  "latin": {
+   "400": "dm-mono-latin-400.ttf"
+  }
+ },
+ "DM Sans": {
+  "latin": {
+   "400": "dm-sans-latin-400.ttf",
+   "600": "dm-sans-latin-600.ttf"
+  }
+ },
+ "DM Serif Display": {
+  "latin": {
+   "400": "dm-serif-display-latin-400.ttf"
+  }
+ },
+ "El Messiri": {
+  "arabic": {
+   "700": "el-messiri-arabic-700.ttf"
+  },
+  "latin": {
+   "700": "el-messiri-latin-700.ttf"
+  }
+ },
+ "Familjen Grotesk": {
+  "latin": {
+   "600": "familjen-grotesk-latin-600.ttf"
+  }
+ },
+ "Figtree": {
+  "latin": {
+   "400": "figtree-latin-400.ttf",
+   "600": "figtree-latin-600.ttf",
+   "800": "figtree-latin-800.ttf"
+  }
+ },
+ "Fraunces": {
+  "latin": {
+   "600": "fraunces-latin-600.ttf",
+   "900": "fraunces-latin-900.ttf"
+  }
+ },
+ "Fredoka": {
+  "latin": {
+   "600": "fredoka-latin-600.ttf"
+  }
+ },
+ "Funnel Display": {
+  "latin": {
+   "700": "funnel-display-latin-700.ttf"
+  }
+ },
+ "Gabarito": {
+  "latin": {
+   "800": "gabarito-latin-800.ttf"
+  }
+ },
+ "Geist": {
+  "latin": {
+   "400": "geist-latin-400.ttf",
+   "600": "geist-latin-600.ttf"
+  }
+ },
+ "Geist Mono": {
+  "latin": {
+   "500": "geist-mono-latin-500.ttf"
+  }
+ },
+ "Gloock": {
+  "latin": {
+   "400": "gloock-latin-400.ttf"
+  }
+ },
+ "Hanken Grotesk": {
+  "latin": {
+   "400": "hanken-grotesk-latin-400.ttf",
+   "600": "hanken-grotesk-latin-600.ttf",
+   "800": "hanken-grotesk-latin-800.ttf"
+  }
+ },
+ "Host Grotesk": {
+  "latin": {
+   "400": "host-grotesk-latin-400.ttf",
+   "600": "host-grotesk-latin-600.ttf"
+  }
+ },
+ "Instrument Sans": {
+  "latin": {
+   "400": "instrument-sans-latin-400.ttf",
+   "600": "instrument-sans-latin-600.ttf"
+  }
+ },
+ "Instrument Serif": {
+  "latin": {
+   "400": "instrument-serif-latin-400.ttf"
+  }
+ },
+ "Italiana": {
+  "latin": {
+   "400": "italiana-latin-400.ttf"
+  }
+ },
+ "JetBrains Mono": {
+  "latin": {
+   "500": "jetbrains-mono-latin-500.ttf"
+  }
+ },
+ "Krona One": {
+  "latin": {
+   "400": "krona-one-latin-400.ttf"
+  }
+ },
+ "Lalezar": {
+  "arabic": {
+   "400": "lalezar-arabic-400.ttf"
+  },
+  "latin": {
+   "400": "lalezar-latin-400.ttf"
+  }
+ },
+ "League Gothic": {
+  "latin": {
+   "400": "league-gothic-latin-400.ttf"
+  }
+ },
+ "Lilita One": {
+  "latin": {
+   "400": "lilita-one-latin-400.ttf"
+  }
+ },
+ "Newsreader": {
+  "latin": {
+   "500": "newsreader-latin-500.ttf"
+  }
+ },
+ "Nunito": {
+  "latin": {
+   "800": "nunito-latin-800.ttf"
+  }
+ },
+ "Onest": {
+  "latin": {
+   "400": "onest-latin-400.ttf",
+   "600": "onest-latin-600.ttf",
+   "700": "onest-latin-700.ttf"
+  }
+ },
+ "Outfit": {
+  "latin": {
+   "400": "outfit-latin-400.ttf",
+   "600": "outfit-latin-600.ttf"
+  }
+ },
+ "Playfair Display": {
+  "latin": {
+   "700": "playfair-display-latin-700.ttf"
+  }
+ },
+ "Plus Jakarta Sans": {
+  "latin": {
+   "400": "plus-jakarta-sans-latin-400.ttf",
+   "600": "plus-jakarta-sans-latin-600.ttf",
+   "700": "plus-jakarta-sans-latin-700.ttf"
+  }
+ },
+ "Readex Pro": {
+  "arabic": {
+   "400": "readex-pro-arabic-400.ttf",
+   "700": "readex-pro-arabic-700.ttf"
+  },
+  "latin": {
+   "400": "readex-pro-latin-400.ttf",
+   "700": "readex-pro-latin-700.ttf"
+  }
+ },
+ "Red Hat Display": {
+  "latin": {
+   "800": "red-hat-display-latin-800.ttf"
+  }
+ },
+ "Rokkitt": {
+  "latin": {
+   "700": "rokkitt-latin-700.ttf"
+  }
+ },
+ "Rubik": {
+  "latin": {
+   "800": "rubik-latin-800.ttf"
+  },
+  "arabic": {
+   "800": "rubik-arabic-800.ttf"
+  }
+ },
+ "Saira Stencil One": {
+  "latin": {
+   "400": "saira-stencil-one-latin-400.ttf"
+  }
+ },
+ "Schibsted Grotesk": {
+  "latin": {
+   "400": "schibsted-grotesk-latin-400.ttf",
+   "600": "schibsted-grotesk-latin-600.ttf",
+   "700": "schibsted-grotesk-latin-700.ttf"
+  }
+ },
+ "Shrikhand": {
+  "latin": {
+   "400": "shrikhand-latin-400.ttf"
+  }
+ },
+ "Sofia Sans Extra Condensed": {
+  "latin": {
+   "800": "sofia-sans-extra-condensed-latin-800.ttf"
+  }
+ },
+ "Space Mono": {
+  "latin": {
+   "700": "space-mono-latin-700.ttf"
+  }
+ },
+ "Syncopate": {
+  "latin": {
+   "700": "syncopate-latin-700.ttf"
+  }
+ },
+ "Syne": {
+  "latin": {
+   "700": "syne-latin-700.ttf",
+   "800": "syne-latin-800.ttf"
+  }
+ },
+ "Tajawal": {
+  "arabic": {
+   "400": "tajawal-arabic-400.ttf",
+   "800": "tajawal-arabic-800.ttf"
+  },
+  "latin": {
+   "400": "tajawal-latin-400.ttf",
+   "800": "tajawal-latin-800.ttf"
+  }
+ },
+ "Unbounded": {
+  "latin": {
+   "700": "unbounded-latin-700.ttf"
+  }
+ },
+ "Yellowtail": {
+  "latin": {
+   "400": "yellowtail-latin-400.ttf"
+  }
+ },
+ "Young Serif": {
+  "latin": {
+   "400": "young-serif-latin-400.ttf"
+  }
+ },
+ "Zilla Slab": {
+  "latin": {
+   "700": "zilla-slab-latin-700.ttf"
+  }
+ }
+}

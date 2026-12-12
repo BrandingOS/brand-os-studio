@@ -698,6 +698,7 @@ export function SetUpScreen() {
 
   const createHref = then ? `/onboard-brand/create?then=${encodeURIComponent(then)}` : '/onboard-brand/create';
   const logoHref = then ? `/onboard-brand/logo?then=${encodeURIComponent(then)}` : '/onboard-brand/logo';
+  const inventHref = then ? `/onboard-brand/invent?then=${encodeURIComponent(then)}` : '/onboard-brand/invent';
   const meta = PANEL_META[setupPanel];
 
   // ── The processing moment ──────────────────────────────────────────
@@ -759,6 +760,7 @@ export function SetUpScreen() {
                     gets the whole identity built around it. */}
                 <FlowSwitch to={logoHref} prefix="Only have a logo?" emphasis="Build the brand from it" />
                 <FlowSwitch to={createHref} prefix="No brand yet?" emphasis="Create one from scratch" />
+                <FlowSwitch to={inventHref} prefix="Only have a name?" emphasis="Let us invent it" />
               </div>
             )}
           </header>

@@ -1,0 +1,136 @@
+/* Brand Director — chrome only, scoped under the onboarding root. Every chrome
+ * value is a --ds-* token; the brands themselves arrive as finished pictures. */
+
+[data-onboarding="cosmos"] .page-create:has(> .bd-page) { max-width: none; padding: 36px 16px 64px; }
+[data-onboarding="cosmos"] .bd-page { width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; max-width: 1240px; }
+[data-onboarding="cosmos"] .bd-page[data-step="brief"] { max-width: 620px; }
+[data-onboarding="cosmos"] .bd-page[data-step="build"] { max-width: 480px; }
+[data-onboarding="cosmos"] .bd-page .subtitle { white-space: normal; }
+[data-onboarding="cosmos"] .bd-page .cosmos-header-create { margin-bottom: 4px; }
+[data-onboarding="cosmos"] .bd-page h2,
+[data-onboarding="cosmos"] .bd-page h3 { margin: 0; color: var(--ds-text); font-weight: 600; letter-spacing: -0.02em; }
+
+/* ── Brief ─────────────────────────────────────────────────────────── */
+
+[data-onboarding="cosmos"] .bd-brief { display: flex; flex-direction: column; gap: 18px; }
+[data-onboarding="cosmos"] .bd-heard,
+[data-onboarding="cosmos"] .bd-reading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
+[data-onboarding="cosmos"] .bd-heard { margin-top: -6px; }
+[data-onboarding="cosmos"] .bd-heard-label { font-size: 12.5px; color: var(--ds-text-muted); margin-right: 4px; }
+[data-onboarding="cosmos"] .bd-tag {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: 12.5px; color: var(--ds-text);
+  background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill);
+  animation: bd-in var(--ds-duration-panel) var(--ds-ease) both;
+}
+[data-onboarding="cosmos"] .bd-tag em { font-style: normal; color: var(--ds-text-muted); max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-onboarding="cosmos"] .bd-push { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+[data-onboarding="cosmos"] .bd-push-label { font-size: 13px; font-weight: 600; color: var(--ds-text); }
+[data-onboarding="cosmos"] .bd-push p { margin: 0; font-size: 12.5px; color: var(--ds-text-secondary); }
+
+/* ── The wall ──────────────────────────────────────────────────────── */
+
+[data-onboarding="cosmos"] .bd-ideas { display: flex; flex-direction: column; gap: 20px; }
+[data-onboarding="cosmos"] .bd-reading { justify-content: center; }
+[data-onboarding="cosmos"] .bd-trade,
+[data-onboarding="cosmos"] .bd-add-truth { width: auto; min-width: 150px; }
+[data-onboarding="cosmos"] .bd-add-truth { min-width: 96px; }
+[data-onboarding="cosmos"] .bd-wall { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+@media (max-width: 780px) { [data-onboarding="cosmos"] .bd-wall { grid-template-columns: minmax(0, 1fr); } }
+[data-onboarding="cosmos"] .bd-card {
+  min-width: 0; overflow: hidden; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-panel);
+  transition: border-color var(--ds-duration-state) var(--ds-ease), box-shadow var(--ds-duration-panel) var(--ds-ease), transform var(--ds-duration-panel) var(--ds-ease);
+  animation: bd-in var(--ds-duration-modal) var(--ds-ease) both;
+}
+[data-onboarding="cosmos"] .bd-card:not(.is-pending):hover { border-color: var(--ds-border-strong); box-shadow: var(--ds-shadow-md); transform: translateY(-2px); }
+[data-onboarding="cosmos"] .bd-card-hit { display: flex; flex-direction: column; width: 100%; height: 100%; padding: 0; border: 0; background: none; text-align: start; font: inherit; color: inherit; cursor: pointer; }
+[data-onboarding="cosmos"] .bd-card-hit:focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--ds-focus-ring); border-radius: var(--ds-radius-panel); }
+/* One wide picture over two smaller ones, whatever shapes the scenes have. */
+[data-onboarding="cosmos"] .bd-card-art { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; background: var(--ds-surface); aspect-ratio: 16 / 15.4; }
+[data-onboarding="cosmos"] .bd-card.is-pending .bd-card-art { display: block; }
+[data-onboarding="cosmos"] .bd-card-art .bd-scene { aspect-ratio: auto !important; min-height: 0; border-radius: 0; }
+[data-onboarding="cosmos"] .bd-card-art .bd-scene:first-child { grid-column: 1 / -1; }
+[data-onboarding="cosmos"] .bd-card-art { grid-template-rows: minmax(0, 9fr) minmax(0, 6.4fr); }
+[data-onboarding="cosmos"] .bd-card-art .bd-scene img { object-fit: cover; object-position: top; }
+[data-onboarding="cosmos"] .bd-card-copy { display: flex; flex-direction: column; gap: 6px; padding: 18px 20px 20px; flex: 1; }
+[data-onboarding="cosmos"] .bd-card-copy h2 { font-size: 19px; }
+[data-onboarding="cosmos"] .bd-card-copy p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ds-text-secondary); text-wrap: pretty; }
+[data-onboarding="cosmos"] .bd-card-go { margin-top: auto; padding-top: 8px; font-size: 13px; font-weight: 600; color: var(--ds-text); }
+[data-onboarding="cosmos"] .bd-more { display: flex; justify-content: center; align-items: center; min-height: 40px; font-size: 13.5px; color: var(--ds-text-secondary); }
+
+/* ── Scenes ────────────────────────────────────────────────────────── */
+
+[data-onboarding="cosmos"] .bd-scene { position: relative; overflow: hidden; width: 100%; min-width: 0; background: var(--ds-surface-hover); border-radius: var(--ds-radius-card); }
+[data-onboarding="cosmos"] .bd-scene img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; animation: bd-fade var(--ds-duration-modal) var(--ds-ease) both; }
+[data-onboarding="cosmos"] .bd-scene-failed { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; font-size: 12.5px; color: var(--ds-text-muted); text-align: center; }
+[data-onboarding="cosmos"] .bd-hero { border-radius: var(--ds-radius-panel); }
+
+/* ── The case study ────────────────────────────────────────────────── */
+
+[data-onboarding="cosmos"] .bd-world { display: flex; flex-direction: column; gap: 32px; }
+[data-onboarding="cosmos"] .bd-world > section:has(> .bd-row) { display: flex; flex-direction: column; gap: 20px; }
+[data-onboarding="cosmos"] .bd-tools {
+  position: sticky; top: 12px; z-index: 5; align-self: center; display: flex; align-items: center; gap: 4px; max-width: 100%; overflow-x: auto; scrollbar-width: none;
+  padding: 6px 8px 6px 14px; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); box-shadow: var(--ds-shadow-md);
+}
+[data-onboarding="cosmos"] .bd-tools > * { flex: none; }
+[data-onboarding="cosmos"] .bd-tools-label { font-size: 12.5px; color: var(--ds-text-muted); margin-right: 4px; }
+[data-onboarding="cosmos"] .bd-tools [aria-busy="true"] { animation: bd-pulse 900ms ease-in-out infinite alternate; }
+[data-onboarding="cosmos"] .bd-idea { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 40px; padding: 8px 4px; }
+[data-onboarding="cosmos"] .bd-idea h2 { font-size: clamp(26px, 4vw, 40px); line-height: 1.08; margin: 8px 0 12px; text-wrap: balance; }
+[data-onboarding="cosmos"] .bd-idea-line { margin: 0; font-size: 17px; line-height: 1.5; color: var(--ds-text); text-wrap: pretty; max-width: 46ch; }
+[data-onboarding="cosmos"] .bd-idea-mark { margin: 12px 0 0; font-size: 14px; color: var(--ds-text-secondary); }
+[data-onboarding="cosmos"] .bd-why { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; }
+[data-onboarding="cosmos"] .bd-why li { padding: 10px 0; font-size: 14px; line-height: 1.5; color: var(--ds-text-secondary); border-top: 1px solid var(--ds-hairline); }
+[data-onboarding="cosmos"] .bd-why li:first-child { border-top: 0; padding-top: 0; }
+[data-onboarding="cosmos"] .bd-row { display: flex; gap: 16px; }
+[data-onboarding="cosmos"] .bd-row figure { margin: 0; flex: 1 1 0; min-width: 0; }
+[data-onboarding="cosmos"] .bd-row figcaption { margin-top: 8px; font-size: 12.5px; line-height: 1.4; color: var(--ds-text-muted); }
+[data-onboarding="cosmos"] .bd-row figcaption strong { font-weight: 600; color: var(--ds-text); margin-right: 4px; }
+[data-onboarding="cosmos"] .bd-levels,
+[data-onboarding="cosmos"] .bd-words { display: flex; flex-direction: column; gap: 16px; }
+[data-onboarding="cosmos"] .bd-page h3 { font-size: 20px; }
+[data-onboarding="cosmos"] .bd-levels dl,
+[data-onboarding="cosmos"] .bd-words dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px 24px; }
+[data-onboarding="cosmos"] .bd-page dt { font-size: 13px; font-weight: 600; color: var(--ds-text); margin-bottom: 4px; }
+[data-onboarding="cosmos"] .bd-page dd { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ds-text-secondary); }
+[data-onboarding="cosmos"] .bd-tagline { margin: 0; font-size: clamp(22px, 3vw, 30px); line-height: 1.2; letter-spacing: -0.02em; font-weight: 600; color: var(--ds-text); text-wrap: balance; }
+[data-onboarding="cosmos"] .bd-lines { list-style: none; margin: 0; padding: 0; columns: 2 280px; column-gap: 24px; }
+[data-onboarding="cosmos"] .bd-lines li { break-inside: avoid; padding: 10px 0; border-top: 1px solid var(--ds-hairline); font-size: 15px; color: var(--ds-text); }
+[data-onboarding="cosmos"] .bd-note { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ds-text-muted); max-width: 72ch; }
+[data-onboarding="cosmos"] .bd-dock { position: sticky; bottom: 0; z-index: 4; margin: 0 -16px -64px; padding: 12px 16px; background: var(--ds-bg); border-top: 1px solid var(--ds-border); }
+[data-onboarding="cosmos"] .bd-dock .footer-cta { margin: 0 auto; max-width: 1240px; }
+@media (max-width: 760px) {
+  [data-onboarding="cosmos"] .bd-idea { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  [data-onboarding="cosmos"] .bd-row { flex-direction: column; }
+  [data-onboarding="cosmos"] .bd-tools { align-self: flex-start; max-width: calc(100% - 52px); } /* the theme switch floats in this corner */
+}
+
+/* ── Build and handover ────────────────────────────────────────────── */
+
+[data-onboarding="cosmos"] .bd-build { display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 32px 0; }
+[data-onboarding="cosmos"] .bd-build ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 14px; color: var(--ds-text-muted); }
+[data-onboarding="cosmos"] .bd-build li { display: flex; align-items: center; gap: 10px; }
+[data-onboarding="cosmos"] .bd-build li > span { width: 8px; height: 8px; border-radius: 50%; background: var(--ds-dash); }
+[data-onboarding="cosmos"] .bd-build li.is-active { color: var(--ds-text); font-weight: 600; }
+[data-onboarding="cosmos"] .bd-build li.is-active > span { background: var(--ds-text); }
+[data-onboarding="cosmos"] .bd-build li.is-done { color: var(--ds-text-secondary); }
+[data-onboarding="cosmos"] .bd-build li.is-done > span { background: var(--ds-success); }
+[data-onboarding="cosmos"] .bd-done { display: flex; flex-direction: column; gap: 20px; }
+[data-onboarding="cosmos"] .bd-done-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+[data-onboarding="cosmos"] .bd-doors { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+[data-onboarding="cosmos"] .bd-door {
+  display: flex; flex-direction: column; gap: 4px; padding: 16px; text-decoration: none; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card);
+  transition: border-color var(--ds-duration-state) var(--ds-ease), background var(--ds-duration-state) var(--ds-ease);
+}
+[data-onboarding="cosmos"] .bd-door:hover { border-color: var(--ds-border-strong); background: var(--ds-surface-hover); }
+[data-onboarding="cosmos"] .bd-door:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ds-focus-ring); }
+[data-onboarding="cosmos"] .bd-door strong { font-size: 14px; font-weight: 600; color: var(--ds-text); }
+[data-onboarding="cosmos"] .bd-door span { font-size: 12.5px; line-height: 1.45; color: var(--ds-text-secondary); }
+[data-onboarding="cosmos"] .bd-again { display: flex; justify-content: center; }
+
+@keyframes bd-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes bd-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes bd-pulse { to { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) {
+  [data-onboarding="cosmos"] .bd-page *, [data-onboarding="cosmos"] .bd-card { animation: none !important; transition: none !important; }
+}

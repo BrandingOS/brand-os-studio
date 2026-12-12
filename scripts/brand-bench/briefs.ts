@@ -1,0 +1,23 @@
+/** Twenty very different owners, in their own words. The release bar is judged on these. */
+export const BRIEFS: Array<[name: string, about: string, push: 0 | 1 | 2]> = [
+  ['Slowmade', 'A small coffee roaster for people who hate rushing. Patient, warm, a little stubborn about quality.', 1],
+  ['Tandem', 'Banking for freelancers. Clear, friendly, on your side when an invoice is late.', 1],
+  ['Little Molar', 'A dentist for kids who are scared of dentists. Gentle, funny, never in a hurry.', 1],
+  ['Moonwell', 'A pharmacy that stays open all night. Calm, trustworthy, close to home.', 1],
+  ['Corvid', 'AI security for startups. Sharp, quiet, sees trouble before anyone else does. Not corporate.', 2],
+  ['خبز الدار', 'مخبز في القاهرة بيعمل عيش بلدي كل يوم الصبح. دافي وبسيط وقريب من الناس', 1],
+  ['Hale & Ward', 'A law firm for family businesses. Serious, discreet, plain spoken.', 0],
+  ['Sunfold', 'We install solar panels on ordinary houses. Honest, practical, optimistic.', 1],
+  ['Petal Post', 'Wedding flowers, seasonal and a bit wild. Romantic without being sugary.', 1],
+  ['Freight Union', 'Logistics for small factories. Fast, dependable, no nonsense.', 2],
+  ['The Margin', 'An independent bookshop with a reading room. Curious, quiet, welcoming.', 1],
+  ['Biscuit Hotel', 'A hotel for dogs and cats while you travel. Playful, safe, like home.', 1],
+  ['Axis', 'Architecture studio. Precise, restrained, obsessed with light.', 1],
+  ['Noor', 'Skincare from Egyptian plants. Natural, elegant, calm.', 1],
+  ['Kickback', 'A five-a-side football league for people who peaked at sixteen. Loud, funny, sociable.', 2],
+  ['Plainsong', 'A meditation and sleep app. Soft, spacious, unhurried.', 1],
+  ['Rootwork', 'Organic vegetable boxes from farms nearby. Earthy, generous, honest.', 1],
+  ['Vela', 'Perfume for the evening. Mysterious, sensual, refined.', 2],
+  ['Numa', 'Data analytics that explains itself. Clear, intelligent, human.', 1],
+  ['Boxcar Studio', 'A recording studio and music label in an old train depot. Raw, energetic, warm.', 2],
+];

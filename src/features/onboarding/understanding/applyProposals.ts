@@ -16,9 +16,10 @@ import type { CoreFieldPath } from '@/domain/brand/coreFieldPaths';
 import type { Actor, Provenance } from '@/domain/brand/coreMeta';
 import { changeBrandColors, type BrandColorChanges } from '@/application/brand/changeBrandColor';
 import { changeBrandTypography, type TypographyChanges } from '@/application/brand/changeBrandTypography';
-import { changeBrandVoiceTone } from '@/application/brand/changeBrandVoice';
+import { changeBrandVoiceGuidance, changeBrandVoiceTone } from '@/application/brand/changeBrandVoice';
 import { changeBrandStrategy } from '@/application/brand/changeBrandStrategy';
 import { changeBrandVisualStyle } from '@/application/brand/changeBrandVisualStyle';
+import { changeBrandRules } from '@/application/brand/changeBrandRules';
 import { changeBusinessInfo } from '@/application/brand/changeBusinessInfo';
 import type { StyleDescriptor } from '@/domain/brand/identity';
 import type { FontTokenFile } from '@/shared/types/brandAssets';
@@ -48,11 +49,13 @@ export function sentinelsRetiredBy(report: ApplyReport): CoreFieldPath[] {
   );
 }
 
-type Hex = { hex: string };
+type Hex = { hex: string; name?: string; usage?: string };
 
+/** The colour, and what was said ABOUT it when something was. */
 function asHex(v: unknown): Hex | undefined {
-  const h = (v as Hex | undefined)?.hex;
-  return typeof h === 'string' && h ? { hex: h } : undefined;
+  const t = v as Hex | undefined;
+  if (typeof t?.hex !== 'string' || !t.hex) return undefined;
+  return { hex: t.hex, ...(t.name ? { name: t.name } : {}), ...(t.usage ? { usage: t.usage } : {}) };
 }
 
 /**
@@ -86,13 +89,15 @@ export async function applyProposals(
     'inferred';
 
   // ── Colours ────────────────────────────────────────────────────────
-  const colorPaths: CoreFieldPath[] = ['colors.primary', 'colors.secondary', 'colors.neutrals'];
+  const colorPaths: CoreFieldPath[] = ['colors.primary', 'colors.secondary', 'colors.accent', 'colors.neutrals'];
   const colorChanges: BrandColorChanges = {};
   const primary = asHex(by('colors.primary')?.value);
   const secondary = asHex(by('colors.secondary')?.value);
+  const accent = asHex(by('colors.accent')?.value);
   const neutrals = by('colors.neutrals')?.value as Hex[] | undefined;
   if (primary) colorChanges.primary = primary;
   if (secondary) colorChanges.secondary = secondary;
+  if (accent) colorChanges.accent = accent;
   if (Array.isArray(neutrals) && neutrals.length) colorChanges.neutrals = neutrals;
   if (Object.keys(colorChanges).length) {
     const touched = colorPaths.filter((p) => by(p));
@@ -202,6 +207,27 @@ export async function applyProposals(
       applied.push('visualStyle.descriptors');
     } catch (e) {
       failed.push({ path: 'visualStyle.descriptors', reason: reason(e) });
+    }
+  }
+
+  // ── Everything else with one op of its own ─────────────────────────
+  const single: Partial<Record<CoreFieldPath, (value: never, opts: { actor: Actor; provenance: Provenance }) => Promise<unknown>>> = {
+    'voice.doList': (doList, o) => changeBrandVoiceGuidance(repo, brandId, { doList }, o),
+    'voice.dontList': (dontList, o) => changeBrandVoiceGuidance(repo, brandId, { dontList }, o),
+    'voice.examples': (examples, o) => changeBrandVoiceGuidance(repo, brandId, { examples }, o),
+    'visualStyle.cornerStyle': (cornerStyle, o) => changeBrandVisualStyle(repo, brandId, { cornerStyle }, o),
+    'visualStyle.contrast': (contrast, o) => changeBrandVisualStyle(repo, brandId, { contrast }, o),
+    'visualStyle.density': (density, o) => changeBrandVisualStyle(repo, brandId, { density }, o),
+    'rules.logo': (logo, o) => changeBrandRules(repo, brandId, { logo }, o),
+  };
+  for (const [path, write] of Object.entries(single) as Array<[CoreFieldPath, NonNullable<(typeof single)[CoreFieldPath]>]>) {
+    const p = by(path);
+    if (p?.value === undefined) continue;
+    try {
+      await write(p.value as never, { actor, provenance: override?.provenance ?? p.provenance });
+      applied.push(path);
+    } catch (e) {
+      failed.push({ path, reason: reason(e) });
     }
   }
 

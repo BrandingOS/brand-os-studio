@@ -2286,6 +2286,36 @@ and the brand is written ONLY through the onboarding seams in
 `persist/commitBrand.ts` (createBrand → Library logo refs → `editAsUser` →
 `finishOnboarding`). Entry: the "Only have a logo?" switch on `/onboard-brand`.
 
+## Brand Director — `/onboard-brand/invent` (2026-12-12)
+
+A name and a sentence become six complete, different brands (logo, colour,
+type, voice, posters, signs, packaging) **with no AI model and no network**.
+One is opened, adjusted part by part, saved as a real brand and downloaded.
+Lives in `src/features/brand-director/` — **read its README first**; research
+is in `docs/brand-brain/`, the spec in `specs/003-brand-director/`.
+
+- **One idea, held at five levels** (mark, graphics, layout, look, words).
+  What the UI says about a world is written from what was DRAWN (`captioned`),
+  never from the intention.
+- **Deterministic and headless.** `core brain marks scenes` import no React and
+  no DOM; the same seed gives the same brand. All artwork is SVG outlines, so
+  the preview and the export are the same bytes.
+- **Judge it by eye on the bench**, not from code:
+  `sh scripts/brand-bench.sh scripts/brand-bench/director.mts out.png covers 0-10`
+  (also `world <brief> <n>`, `marks`, `text`). Tests pin the rules, not taste.
+- **It saves only through `onboarding-logo/persist/commitBrand`.** Business
+  facts must be written BEFORE `finishOnboarding`: it is the last refresh of the
+  live brand, and a fact saved after it is missing from Setup and then lost on
+  Setup's first save (this ate the slogan).
+- **Every Core path a caller may write needs a writer in `applyProposals.ts`.**
+  It used to skip accent, voice do/don't, corner/contrast/density and logo
+  rules in silence, in this flow and in Start From Logo.
+- **Addresses and file names go through `shared/brand/latinize.ts`.** Stripping
+  non-ASCII gave every Arabic brand the slug `-` (and an EMPTY slug in the
+  database; migration 047 fixes that side and is NOT yet pushed).
+- Fonts are self-hosted in `public/brand-fonts` (`scripts/fetch-brand-fonts.mjs`).
+  The draft lives in sessionStorage `brandos:brand-director`.
+
 ## Onboarding — `/onboard-brand` (old UI, V3 pipeline — 2026-08-14)
 
 **The interface is `features/onboarding-v4/` and it is FROZEN.** It was restored
