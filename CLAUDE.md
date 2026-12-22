@@ -3018,3 +3018,5 @@ Be concise. Short, direct answers — no long explanations, no detail dumps,
 no restating what was just done at length. A few lines is the default; give
 detail only when asked for it or when the task genuinely can't be reported
 in less.
+
+This project keeps a nomiss map in map/ at the repository root. Before any work, use the nomiss skill: `nomiss path` prints where it is installed; read skills/nomiss/SKILL.md there and follow it.

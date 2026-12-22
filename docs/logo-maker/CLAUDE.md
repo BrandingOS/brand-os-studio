@@ -42,3 +42,5 @@ The spec is the source of truth. If the spec and this file conflict, follow the 
 A user types `brandingos.ai/logo-maker`, picks a mode, answers a few questions, sees 36 AI-generated logos, picks one, edits it, gets a full brand kit, and lands on a "Lumina is now live in your workspace" screen — all in under 5 minutes, all auto-saved, all beautiful.
 
 Build that. Don't settle for less.
+
+This project keeps a nomiss map in map/ at the repository root. Before any work, use the nomiss skill: `nomiss path` prints where it is installed; read skills/nomiss/SKILL.md there and follow it.
