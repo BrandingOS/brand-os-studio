@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LogoRoleChip } from '../LogoRoleChip';
 
 describe('LogoRoleChip', () => {
@@ -31,8 +31,12 @@ describe('LogoRoleChip', () => {
       </div>,
     );
     fireEvent.click(screen.getByText('Wordmark'));
-    fireEvent.click(await screen.findByText(/Rename “Wordmark”/));
+    await screen.findByText('Which variant is this?');
     const input = document.querySelector('[data-logo-role-rename-input]') as HTMLInputElement;
+    // Live on open: focused, the current name selected, so typing replaces it.
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(input.value).toBe('Wordmark');
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'Wordmark'.length]);
     fireEvent.change(input, { target: { value: 'RAQM-LOGO-AR' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onRename).toHaveBeenCalledWith('RAQM-LOGO-AR');

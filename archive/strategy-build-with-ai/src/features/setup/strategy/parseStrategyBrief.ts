@@ -145,9 +145,9 @@ function isImplausibleOther(word: string): boolean {
 /**
  * One labelled block, judged.
  *
- * Exported for `parseBrandingBrief`, which walks a wider label set but wants
- * the identical judgement for the eleven strategy fields — the refusal layers
- * included. `'instruction'` means the value was the ask echoed back;
+ * Exported for `parseBrandingBrief` (now in `archive/rebrand-with-ai/`), which
+ * walks a wider label set but wants the identical judgement for the eleven
+ * strategy fields — the refusal layers included. `'instruction'` means the value was the ask echoed back;
  * `'skip'` means an explicit non-answer (N/A, none, …) or nothing usable.
  */
 export function parseStrategyValue(

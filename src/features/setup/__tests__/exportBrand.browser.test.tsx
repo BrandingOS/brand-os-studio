@@ -84,6 +84,11 @@ describe('Setup — Export brand', () => {
     const at = (progress: number | null) =>
       progress === null ? idle(start) : { busy: true, progress, step: 1, start };
     const { rerender } = mount({ exportBrand: at(null) });
+    // The pill is set in a webfont. Measured before it arrives, the first
+    // widths are the fallback face's and the later ones the real one's — a
+    // change of typeface, which is not the change this test is about.
+    await document.fonts.load('500 12.5px Inter', 'Exporting… 100%');
+    await document.fonts.ready;
     const widths: number[] = [];
     const measure = () => widths.push(exportButton()!.getBoundingClientRect().width);
     measure();
@@ -101,12 +106,12 @@ describe('Setup — Export brand', () => {
 
   it('saves an edit that is still waiting before it exports', async () => {
     // Setup holds an edit for 400ms before storing it, and the export reads
-    // the STORED brand. Rename, press Export at once: the rename must be sent
-    // first — and finished — or the zip is of the brand as it used to be.
+    // the STORED brand. Delete a typeface, press Export at once: the edit must
+    // be sent first — and finished — or the zip is of the brand as it used to be.
     const order: string[] = [];
     let releaseSave!: () => void;
     const onPersist = vi.fn((next: MockBrand) => {
-      order.push(`save:${next.name}`);
+      order.push(`save:${next.fonts.length}`);
       return new Promise<void>((resolve) => {
         releaseSave = () => {
           order.push('saved');
@@ -117,21 +122,19 @@ describe('Setup — Export brand', () => {
     const start = vi.fn(() => order.push('export'));
     mount({ exportBrand: idle(start), onPersist });
 
-    const name = screen.getByLabelText(/brand name/i) as HTMLInputElement;
-    name.focus();
-    fireEvent.change(name, { target: { value: 'Acme Studio' } });
-    fireEvent.blur(name);
+    const fontsBefore = mockBrand.fonts.length;
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete font' })[0]);
     // Immediately — well inside the 400ms window.
     fireEvent.click(exportButton()!);
 
     await waitFor(() => expect(onPersist).toHaveBeenCalledTimes(1));
-    expect(onPersist.mock.calls[0][0].name).toBe('Acme Studio');
+    expect(onPersist.mock.calls[0][0].fonts).toHaveLength(fontsBefore - 1);
     // The export waits for the save to land.
     expect(start).not.toHaveBeenCalled();
 
     releaseSave();
     await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
-    expect(order).toEqual(['save:Acme Studio', 'saved', 'export']);
+    expect(order).toEqual([`save:${fontsBefore - 1}`, 'saved', 'export']);
 
     // …and the debounced save does not fire a second time for the same edit.
     await new Promise((r) => setTimeout(r, 600));

@@ -105,7 +105,7 @@ describe('all the logos', () => {
     const report = await downloadAllLogos(modelOf(), w);
     expect(w.saved[0].filename).toBe('meridian-logos.zip');
     expect(report.written).toEqual(
-      expect.arrayContaining(['primary.svg', 'png/primary-500.png', 'brand-icon.svg', 'png/brand-icon-2000.png']),
+      expect.arrayContaining(['primary.svg', 'png/primary-500.png', 'icon.svg', 'png/icon-2000.png']),
     );
   });
 
@@ -132,7 +132,7 @@ describe('all the logos', () => {
     const report = await downloadAllLogos(modelOf(), w);
     expect(w.saved).toHaveLength(1);
     expect(report.written).toContain('primary.svg');
-    expect(report.skipped).toEqual([{ label: 'Brand Icon logo', reason: 'unreachable' }]);
+    expect(report.skipped).toEqual([{ label: 'Icon logo', reason: 'unreachable' }]);
   });
 });
 

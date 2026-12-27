@@ -13,7 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { SKIP_EXPLANATION, type BundleSkip } from './bundleDocs';
+import { explainSkip, type BundleSkip } from './bundleDocs';
 import type { BundleReport } from './bundleParts';
 import type { BundleProgress } from './identityBundle';
 
@@ -22,7 +22,7 @@ const NAMED_SKIPS = 3;
 
 /** "Primary logo — could not be downloaded · Hero.jpg — … · and 4 more" */
 export function describeSkips(skipped: readonly BundleSkip[]): string {
-  const named = skipped.slice(0, NAMED_SKIPS).map((s) => `${s.label} — ${SKIP_EXPLANATION[s.reason]}`);
+  const named = skipped.slice(0, NAMED_SKIPS).map(explainSkip);
   const rest = skipped.length - named.length;
   if (rest > 0) named.push(`and ${rest} more`);
   return named.join(' · ');

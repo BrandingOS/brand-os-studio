@@ -40,9 +40,10 @@ import { fromLegacyBrand } from '@/domain/brand';
 import type { ColorToken, FontToken, LogoRole, LogoUsageRule } from '@/shared/types/brandAssets';
 import { placeholderPaths } from '@/shared/onboarding/onboardingState';
 import { resolveBrandLogo } from '@/shared/hooks/useBrandLogo';
-import { LOGO_ROLE_DEFS, type LogoRoleDef } from '@/shared/brand/logoRoles';
+import { LOGO_ROLE_DEFS, logoVariantName, type LogoRoleDef } from '@/shared/brand/logoRoles';
 import { VOCABULARIES, type VocabularyName } from '@/features/onboarding/vocabulary/vocabularies';
 import { parseFontName } from '@/shared/upload/fontFamily';
+import { TILE_LABEL } from '@/features/setup/data/logoBoard';
 import type { IdentityFontFile } from './identityMaterial';
 
 /** The sections the page can contain, in narrative order. */
@@ -201,7 +202,13 @@ export function cmykOf(hex: string): string {
 function logoFor(brand: Brand, def: LogoRoleDef): IdentityLogo | undefined {
   const found = resolveBrandLogo(brand, def.role as LogoRole);
   if (!found?.url) return undefined;
-  return { def, url: found.url, assetId: found.assetId, format: found.format };
+  // The variant is called what Setup calls it: the name the user gave it
+  // ("EN", "AR"), else Setup's tile name ("Icon", not "Brand Icon"). The
+  // Identity page and every exported file then match the board.
+  const role = def.role as LogoRole;
+  const label = logoVariantName(brand, role) ?? TILE_LABEL[role] ?? def.label;
+  const named = label === def.label ? def : { ...def, label };
+  return { def: named, url: found.url, assetId: found.assetId, format: found.format };
 }
 
 export interface BuildIdentityInput {
@@ -217,11 +224,33 @@ export interface BuildIdentityInput {
 const familyKey = (s: string) => s.toLowerCase().replace(/\b\d+\s?pt\b/g, '').replace(/[^a-z0-9]/g, '');
 const FONT_FORMATS = new Set(['ttf', 'otf', 'woff', 'woff2', 'eot']);
 
+/**
+ * A family's name without the things a FILE adds to it.
+ *
+ * A foundry ships its faces under its own mark and a packaging tag —
+ * `ABCFavorit-Regular.otf`, `HelveticaNeueLTStd-Bd.otf` — while the brand, in
+ * its own words, says "Favorit" and "Helvetica Neue". Compared exactly, those
+ * are different families, and the export then reports a typeface the brand
+ * uploaded as "not uploaded". Both sides are reduced the same way, so two
+ * families still have to agree on everything that is actually their name.
+ */
+const FOUNDRY_MARK = /^(abc|ll|gt|ff|itc|pp|tt|hk|nb|fs)(?=[a-z0-9]{3})/;
+const PACKAGING_TAG = /(ltstd|ltpro|std|pro)$/;
+export function looseFamilyKey(key: string): string {
+  const bare = key.replace(FOUNDRY_MARK, '').replace(PACKAGING_TAG, '');
+  return bare.length >= 3 ? bare : key;
+}
+
 /** Library font files whose name says they belong to `family`, as token files. */
 function libraryFilesFor(family: string, files: readonly IdentityFontFile[]) {
   const key = familyKey(family);
-  return files
-    .filter((f) => parseFontName(f.name).familyKey === key)
+  const named = files.map((f) => ({ f, key: parseFontName(f.name).familyKey }));
+  // The exact name first, and alone when it is there: a brand holding both
+  // "Favorit" and "Favorit Pro" files means the one it named.
+  const exact = named.filter((n) => n.key === key);
+  const matched = exact.length > 0 ? exact : named.filter((n) => looseFamilyKey(n.key) === looseFamilyKey(key));
+  return matched
+    .map((n) => n.f)
     .map((f) => {
       const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
       return {

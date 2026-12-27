@@ -2,11 +2,11 @@ import type { Brand, BrandLogoAssets, BrandStrategy, LogoUsagePolicy } from '@/s
 import { fromLegacyBrand } from '@/domain/brand';
 import type { TypographySystem, LogoRole } from '@/shared/types/brandAssets';
 import { stageLogoAssignment } from '@/shared/assets/assetOperations';
-import { logoRoleLabel } from '@/shared/brand/logoRoles';
+import { logoRefByRole, logoRoleLabel } from '@/shared/brand/logoRoles';
 import { TILE_LABEL } from './logoBoard';
 import type { BrandLogo, MockBrand } from './mockBrand';
 import { isRampStep } from './neutralRamp';
-import { suggestedIconsFor } from './brandToMockBrand';
+import { looksLikeAName, suggestedIconsFor } from './brandToMockBrand';
 import { hexToName } from './colorNames';
 
 /**
@@ -536,6 +536,20 @@ function rolesFromLogos(logos: BrandLogo[]): RoleOnBoard[] {
   return out;
 }
 
+/**
+ * Whether any tile carries a name the stored ref does not.
+ *
+ * The stored side is read the way `brandToMockBrand.mapLogos` reads it: a
+ * description that is prose (onboarding writes a paragraph there) is not a
+ * name, so it compares equal to "no name" and is not rewritten on every save.
+ */
+function logoNamesChanged(logos: BrandLogo[], existing: Brand): boolean {
+  return rolesFromLogos(logos).some(({ role, label }) => {
+    const stored = logoRefByRole(existing, role)?.description?.trim() ?? '';
+    return (label ?? '') !== (looksLikeAName(stored) ? stored : '');
+  });
+}
+
 function logoAssetsEqual(a: BrandLogoAssets | undefined, b: BrandLogoAssets): boolean {
   const keys: (keyof BrandLogoAssets)[] = [
     'full',
@@ -598,7 +612,9 @@ function buildLogoPatch(
 
   const primaryUnchanged = existing.logo === merged.full;
   const assetsUnchanged = logoAssetsEqual(existing.logoAssets, merged);
-  if (primaryUnchanged && assetsUnchanged) return null;
+  // A rename moves no file, so the url check alone called it "no change" and
+  // the new name was never written — it came back as the old one on reload.
+  if (primaryUnchanged && assetsUnchanged && !logoNamesChanged(logos, existing)) return null;
 
   const out: Partial<Brand> = { logoAssets: merged };
   if (merged.full) out.logo = merged.full;

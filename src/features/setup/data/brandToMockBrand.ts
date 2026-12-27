@@ -15,7 +15,7 @@ import { hexToName } from './colorNames';
 import { NEUTRAL_RAMP } from './neutralRamp';
 import { brandIconSet, suggestIconsForBrandRecord } from '@/features/brand-kit/data/suggestIcons';
 import { resolveBrandLogo } from '@/shared/hooks/useBrandLogo';
-import { logoRefByRole } from '@/shared/brand/logoRoles';
+import { logoVariantName } from '@/shared/brand/logoRoles';
 import type { LogoRole } from '@/shared/types/brandAssets';
 
 /**
@@ -145,10 +145,7 @@ function mapLogos(brand: Brand): BrandLogo[] {
   // used verbatim it became the tile caption, the export filename and a
   // 600px-tall column in the logo picker. A name is short and has no
   // sentence punctuation; anything else keeps the role's own name.
-  const nameOf = (role: LogoRole, fallback: string) => {
-    const text = logoRefByRole(brand, role)?.description?.trim() ?? '';
-    return looksLikeAName(text) ? text : fallback;
-  };
+  const nameOf = (role: LogoRole, fallback: string) => logoVariantName(brand, role) ?? fallback;
 
   const primaryUrl = bySlot('primary') ?? brand.logoAssets?.full ?? brand.logo;
   const wordmarkUrl = bySlot('wordmark') ?? brand.logoAssets?.wordmark;
@@ -255,14 +252,8 @@ function mapLogos(brand: Brand): BrandLogo[] {
   return logos;
 }
 
-/** Short, no sentence punctuation, fewer than seven words — a label, not prose. */
-export function looksLikeAName(text: string): boolean {
-  if (!text) return false;
-  if (text.length > 40) return false;
-  // Sentence punctuation, parentheses and a hex code are all prose tells.
-  if (/[.!?;:()#]/.test(text)) return false;
-  return text.split(/\s+/).length <= 6;
-}
+// Moved to the shared logo vocabulary so the export reads the same rule.
+export { looksLikeAName } from '@/shared/brand/logoRoles';
 
 function buildLogoSvg(url: string, label: string, bg: string, fg: string): string {
   // Embed an <image> referencing the asset URL. Falls back to a text

@@ -186,7 +186,11 @@ describe('when the icon font cannot be loaded', () => {
     expect(Object.keys(zip.files).some((p) => p.startsWith('icons/'))).toBe(false);
     expect(zip.file('logos/primary.svg')).not.toBeNull();
     expect(zip.file('colours/png/primary-FFCC00.png')).not.toBeNull();
-    expect(await zip.file('README.txt')!.async('string')).toContain('Icons — could not be generated');
+    // Not just "could not be generated": the reader is told it was the font,
+    // and that pressing the button again is the thing to try.
+    expect(await zip.file('README.txt')!.async('string')).toContain(
+      'Icons — could not be generated: the icon font did not load — check your connection and export again',
+    );
     // The data does not claim icons that are not in the archive.
     expect(JSON.parse(await zip.file('brand.json')!.async('string')).icons).toBeUndefined();
   });
@@ -230,13 +234,13 @@ describe('Download complete identity', () => {
 
     // The originals, exactly as uploaded.
     expect(paths).toContain('logos/primary.svg');
-    expect(paths).toContain('logos/brand-icon.svg');
+    expect(paths).toContain('logos/icon.svg');
     expect(atob(PRIMARY.split(',')[1])).toBe(await zip.file('logos/primary.svg')!.async('string'));
 
     // PNG twins cut by a real canvas, at the drawing's own shape.
     expect(await pngSize(zip, 'logos/png/primary-500.png')).toEqual([500, 250]);
     expect(await pngSize(zip, 'logos/png/primary-2000.png')).toEqual([2000, 1000]);
-    expect(await pngSize(zip, 'logos/png/brand-icon-1000.png')).toEqual([1000, 1000]);
+    expect(await pngSize(zip, 'logos/png/icon-1000.png')).toEqual([1000, 1000]);
 
     // Extensions kept, Arabic kept, namesakes both kept.
     expect(paths).toContain('photography/hero.png');

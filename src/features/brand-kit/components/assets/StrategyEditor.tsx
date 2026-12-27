@@ -11,9 +11,8 @@
  *  • **Nothing here reimplements strategy editing.** Setup already owns
  *    both ways of answering these questions — `StrategyEditorModal` for
  *    one answer by hand (chips where a closed vocabulary exists, prose
- *    where the meaning is in the wording) and `StrategyImportModal` for
- *    the AI handoff, refusal layers and all. This panel is a LIST that
- *    opens them and a write that commits what they returned. A second
+ *    where the meaning is in the wording). This panel is a LIST that
+ *    opens it and a write that commits what it returned. A second
  *    implementation of "Personality, pick up to five" would be a second
  *    vocabulary to keep in step, and it would drift.
  *  • **Every write goes down the Setup chain**: `brandToMockBrand` →
@@ -45,11 +44,6 @@ import {
   StrategyEditorModal,
   type StrategyEditTarget,
 } from '@/features/setup/components/StrategyEditorModal';
-import { StrategyImportModal } from '@/features/setup/components/StrategyImportModal';
-import {
-  applyStrategyFields,
-  type ParsedStrategyField,
-} from '@/features/setup/strategy/parseStrategyBrief';
 import { useBrandStore } from '@/shared/store/brandStore';
 import type { Brand } from '@/shared/types/brand';
 import './assets.css';
@@ -85,7 +79,6 @@ export function StrategyEditor({
   const [draft, setDraft] = useState<BrandStrategyFields>(brand.strategy);
   const [original, setOriginal] = useState<BrandStrategyFields>(brand.strategy);
   const [editing, setEditing] = useState<StrategyEditTarget | null>(null);
-  const [importing, setImporting] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,7 +90,6 @@ export function StrategyEditor({
     setDraft(brand.strategy);
     setOriginal(brand.strategy);
     setEditing(null);
-    setImporting(false);
     setConfirming(false);
     setError(null);
     // `brand` deliberately absent — reopening re-seeds, a repaint does not.
@@ -148,14 +140,6 @@ export function StrategyEditor({
     setDraft((prev) => ({ ...prev, [key]: value }) as BrandStrategyFields);
   }, []);
 
-  const applyImport = useCallback((fields: ParsedStrategyField[]) => {
-    setImporting(false);
-    if (fields.length === 0) return;
-    // ONE edit, exactly as Setup applies it: the answers were decided
-    // together and the confirmation that follows should carry them together.
-    setDraft((prev) => applyStrategyFields(prev, fields));
-  }, []);
-
   const canWrite = Boolean(sourceBrand?.id);
 
   const save = useCallback(async () => {
@@ -185,11 +169,6 @@ export function StrategyEditor({
         onClose={onClose}
         eyebrow="Brand assets"
         title="Brand strategy"
-        secondaryActions={
-          <DsButton tone="tertiary" size="sm" onClick={() => setImporting(true)}>
-            Build with AI
-          </DsButton>
-        }
         actions={
           <>
             <DsButton tone="secondary" size="sm" onClick={onClose}>
@@ -236,14 +215,6 @@ export function StrategyEditor({
 
       {/* Setup's own editors, not ours. See the header. */}
       <StrategyEditorModal target={editing} onClose={() => setEditing(null)} onSave={saveOne} />
-      <StrategyImportModal
-        open={importing}
-        brandName={brand.name}
-        strategy={draft}
-        description={draft.products || undefined}
-        onClose={() => setImporting(false)}
-        onApply={applyImport}
-      />
 
       <DsConfirmDialog
         open={confirming}

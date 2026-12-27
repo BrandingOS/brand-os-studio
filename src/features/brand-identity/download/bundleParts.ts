@@ -51,7 +51,24 @@ export interface BundleIcon {
 export interface BundleIconSet {
   icons: BundleIcon[];
   sheet: string | null;
+  /** Icons were left out because the icon FONT could not be read. */
+  fontFailed?: boolean;
 }
+
+/** How long the icon step waits before its one second attempt. */
+export const ICON_RETRY_MS = 400;
+
+/** What to do about icons that did not draw — said in the toast and the README. */
+export const ICON_HELP = {
+  /** The renderer itself never ran: a lazy chunk the open page can no longer fetch. */
+  renderer: 'this page is out of date — reload it and export again',
+  /** The renderer ran and the font it draws from did not arrive. */
+  font: 'the icon font did not load — check your connection and export again',
+  /** The font arrived and has no glyph by that name. */
+  unknown: 'not in the icon library',
+} as const;
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** The edge of a colour swatch's PNG and JPG. */
 export const SWATCH_EDGE = 1024;
@@ -69,7 +86,7 @@ export interface BundleDeps {
   renderPngs: (blob: Blob, edges: readonly number[]) => Promise<RenderedArtwork | null>;
   /** One PNG or JPG of a drawing the bundle made itself (a swatch, the sheet). */
   renderRaster: (blob: Blob, edge: number, format: RasterFormat) => Promise<Blob | null>;
-  /** Draw icons from their class names. Null when the icon font is unreadable. */
+  /** Draw icons from their class names. Null when the renderer could not run at all. */
   renderIcons: (names: readonly string[]) => Promise<BundleIconSet | null>;
   /** The icons this brand is shown — the same list Setup renders. */
   listIcons: (brand: IdentityModel['brand']) => Promise<string[]>;
@@ -91,7 +108,10 @@ export function resolveDeps(over: Partial<BundleDeps> = {}): BundleDeps {
         try {
           const { renderIconSet } = await import('@/features/brand-kit/data/iconExport');
           return await renderIconSet(names);
-        } catch {
+        } catch (err) {
+          // Never silent. This used to swallow the one error that explained
+          // why a whole section of the export was missing.
+          console.warn('[brand export] the icon renderer could not run', err);
           return null;
         }
       }),
@@ -144,8 +164,8 @@ export class BundleWriter {
     return final;
   }
 
-  skip(label: string, reason: BundleSkip['reason']): void {
-    this.skipped.push({ label, reason });
+  skip(label: string, reason: BundleSkip['reason'], detail?: string): void {
+    this.skipped.push(detail ? { label, reason, detail } : { label, reason });
   }
 
   /** Top-level folders that hold at least one file. */
@@ -280,9 +300,21 @@ export async function addIcons(
   dir = '',
 ): Promise<string[]> {
   if (names.length === 0) return [];
-  const set = await deps.renderIcons(names);
-  if (!set || set.icons.length === 0) {
-    w.skip('Icons', 'not-rendered');
+  let set = await deps.renderIcons(names);
+  // The renderer is a lazy chunk and the font is a download: either can drop
+  // once and arrive the next time. One more attempt costs a moment, against a
+  // brand handed over with no icons in it.
+  if (!set || set.fontFailed) {
+    await pause(ICON_RETRY_MS);
+    const again = await deps.renderIcons(names);
+    if (again && again.icons.length >= (set?.icons.length ?? 0)) set = again;
+  }
+  if (!set) {
+    w.skip('Icons', 'not-rendered', ICON_HELP.renderer);
+    return [];
+  }
+  if (set.icons.length === 0) {
+    w.skip('Icons', 'not-rendered', set.fontFailed ? ICON_HELP.font : ICON_HELP.unknown);
     return [];
   }
 
@@ -298,8 +330,16 @@ export async function addIcons(
   }
   if (set.sheet) w.put(`${dir}icons.svg`, set.sheet);
 
-  const missing = names.length - set.icons.length;
-  if (missing > 0) w.skip(`${missing} ${missing === 1 ? 'icon' : 'icons'}`, 'not-rendered');
+  // Counted against the names once each: a set that lists `star` twice asked
+  // for one drawing, and reporting the twin as missing would be a false alarm.
+  const missing = new Set(names).size - set.icons.length;
+  if (missing > 0) {
+    w.skip(
+      `${missing} ${missing === 1 ? 'icon' : 'icons'}`,
+      'not-rendered',
+      set.fontFailed ? ICON_HELP.font : ICON_HELP.unknown,
+    );
+  }
   if (unrendered > 0) w.skip('Icons — PNG and JPG versions', 'not-rendered');
   return written;
 }

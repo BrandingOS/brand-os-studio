@@ -407,6 +407,26 @@ export interface IconSet {
   icons: IconArtwork[];
   /** Every icon on one sheet, each its own `<path>`. Null when none drew. */
   sheet: string | null;
+  /**
+   * Set when an icon was left out because its FONT could not be read — as
+   * opposed to a name the font does not contain. The two look identical from
+   * outside (fewer icons than asked for) and need opposite answers: one is
+   * worth trying again, the other never will draw.
+   */
+  fontFailed?: boolean;
+}
+
+/**
+ * Forget every "this font is not here" answer.
+ *
+ * A parsed font is kept for the session; a MISSING one is only an observation
+ * about one moment — its stylesheet may not have arrived yet. Both caches used
+ * to remember the miss, so an export that ran a beat too early switched icons
+ * off until the page was reloaded.
+ */
+function forgetFontMisses(): void {
+  for (const [key, font] of fontCache) if (font === null) fontCache.delete(key);
+  for (const [key, url] of fontUrlCache) if (url === null) fontUrlCache.delete(key);
 }
 
 /** A Flaticon UICONS class name, and nothing that could be anything else. */
@@ -444,6 +464,8 @@ export async function renderIconSet(names: readonly string[], color = '#111113')
     weights.has('sr') ? import('@flaticon/flaticon-uicons/css/solid/rounded.css') : null,
   ]);
 
+  forgetFontMisses();
+
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
   host.style.cssText = 'position:fixed;left:-9999px;top:0;visibility:hidden;pointer-events:none';
@@ -452,6 +474,7 @@ export async function renderIconSet(names: readonly string[], color = '#111113')
   try {
     const icons: IconArtwork[] = [];
     const grid: { glyph: GlyphInfo; font: opentype.Font; name: string }[] = [];
+    let fontFailed = false;
 
     for (const className of wanted) {
       const el = document.createElement('i');
@@ -460,7 +483,10 @@ export async function renderIconSet(names: readonly string[], color = '#111113')
       const read = readGlyphInfo(el);
       if (!read) continue;
       const font = await getFont(read.family);
-      if (!font) continue;
+      if (!font) {
+        fontFailed = true;
+        continue;
+      }
       const glyph: GlyphInfo = { ...read, color };
       const svg = buildIconSvg(font, glyph);
       if (!svg) continue;
@@ -476,7 +502,11 @@ export async function renderIconSet(names: readonly string[], color = '#111113')
       grid.push({ glyph, font, name });
     }
 
-    return { icons, sheet: grid.length > 0 ? buildCombinedIconsSvg(grid).svg : null };
+    return {
+      icons,
+      sheet: grid.length > 0 ? buildCombinedIconsSvg(grid).svg : null,
+      ...(fontFailed ? { fontFailed: true } : {}),
+    };
   } finally {
     host.remove();
   }

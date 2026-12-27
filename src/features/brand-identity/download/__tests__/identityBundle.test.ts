@@ -9,6 +9,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildIdentityModel } from '../../identityModel';
 import { assembleIdentityBundle, downloadCompleteIdentity, type BundleProgress } from '../identityBundle';
+import { ICON_HELP } from '../bundleParts';
 import { image, modelOf, richBrand, thinBrand, withSecondaryFamily, world } from './fixtures';
 
 const textOf = (blob: Blob) =>
@@ -146,7 +147,7 @@ describe('a file that does not arrive is reported, not dropped', () => {
     expect(report.skipped).toContainEqual({ label: 'Primary logo', reason: 'unreachable' });
     expect(report.written.some((p) => p.startsWith('logos/primary'))).toBe(false);
     // The other variant is untouched by its neighbour's failure.
-    expect(report.written).toContain('logos/brand-icon.svg');
+    expect(report.written).toContain('logos/icon.svg');
   });
 
   it('prints what is missing inside the zip, for whoever receives it', async () => {
@@ -187,8 +188,8 @@ describe('logos — the original, and PNG twins', () => {
         'logos/png/primary-500.png',
         'logos/png/primary-1000.png',
         'logos/png/primary-2000.png',
-        'logos/brand-icon.svg',
-        'logos/png/brand-icon-500.png',
+        'logos/icon.svg',
+        'logos/png/icon-500.png',
       ]),
     );
   });
@@ -386,13 +387,66 @@ describe('icons — the brand’s set, three formats each', () => {
     expect(await read(writer, 'brand-guide.md')).toContain('## Iconography');
   });
 
-  it('says so when the icon font could not be read at all', async () => {
+  it('says so — and what to do — when the icon renderer could not run at all', async () => {
     const { report, writer } = await assembleIdentityBundle(modelOf(), world({ renderIcons: async () => null }));
-    expect(report.skipped).toContainEqual({ label: 'Icons', reason: 'not-rendered' });
+    expect(report.skipped).toContainEqual({ label: 'Icons', reason: 'not-rendered', detail: ICON_HELP.renderer });
     expect(report.written.some((p) => p.startsWith('icons/'))).toBe(false);
     // Nothing claimed that is not there.
     expect(JSON.parse(await read(writer, 'brand.json')).icons).toBeUndefined();
     expect(await read(writer, 'brand-guide.md')).not.toContain('## Iconography');
+    // The person who receives the zip reads the same sentence the exporter saw.
+    expect(await read(writer, 'README.txt')).toContain(
+      'Icons — could not be generated: this page is out of date — reload it and export again',
+    );
+  });
+
+  it('tries the icons a second time before giving up on them', async () => {
+    // The renderer is a lazy chunk and the font is a download. Either can drop
+    // once; a brand handed over with no icons is a high price for one miss.
+    const base = world();
+    let calls = 0;
+    const { report } = await assembleIdentityBundle(modelOf(), {
+      ...base,
+      renderIcons: async (names) => {
+        calls += 1;
+        return calls === 1 ? null : base.renderIcons(names);
+      },
+    });
+    expect(calls).toBe(2);
+    expect(report.written).toContain('icons/svg/star.svg');
+    expect(report.skipped).toEqual([]);
+  });
+
+  it('retries when the icon font dropped, and names the font when it stays down', async () => {
+    let calls = 0;
+    const { report } = await assembleIdentityBundle(
+      modelOf(),
+      world({
+        renderIcons: async () => {
+          calls += 1;
+          return { icons: [], sheet: null, fontFailed: true };
+        },
+      }),
+    );
+    expect(calls).toBe(2);
+    expect(report.skipped).toContainEqual({ label: 'Icons', reason: 'not-rendered', detail: ICON_HELP.font });
+  });
+
+  it('does not retry names the library simply does not have', async () => {
+    // Nothing failed: the font was read and holds no such glyph. Asking again
+    // would be the same answer, a moment later.
+    let calls = 0;
+    const { report } = await assembleIdentityBundle(
+      modelOf(),
+      world({
+        renderIcons: async () => {
+          calls += 1;
+          return { icons: [], sheet: null };
+        },
+      }),
+    );
+    expect(calls).toBe(1);
+    expect(report.skipped).toContainEqual({ label: 'Icons', reason: 'not-rendered', detail: ICON_HELP.unknown });
   });
 
   it('counts the icons the font did not contain', async () => {
@@ -405,7 +459,7 @@ describe('icons — the brand’s set, three formats each', () => {
       },
     });
     expect(report.written).toContain('icons/svg/star.svg');
-    expect(report.skipped).toContainEqual({ label: '2 icons', reason: 'not-rendered' });
+    expect(report.skipped).toContainEqual({ label: '2 icons', reason: 'not-rendered', detail: ICON_HELP.unknown });
   });
 
   it('keeps the vectors when only the rasters failed', async () => {
@@ -702,5 +756,51 @@ describe('a typeface whose files are only in the Library', () => {
   it('leaves a typeface that already has files alone', () => {
     const fraunces = model.typography.fonts.find((f) => f.token.family === 'Fraunces');
     expect(fraunces?.files.map((f) => f.name)).not.toContain('Inter-Bold.ttf');
+  });
+});
+
+describe('a typeface the brand names without its foundry', () => {
+  // The brand says "Favorit". The files the foundry sold say "ABCFavorit".
+  // Compared letter for letter those are two families, and the export told a
+  // brand that HAD uploaded its typeface that it was "not uploaded".
+  const library = (names: string[]) =>
+    names.map((name, i) => ({ id: `f${i}`, name, url: `https://cdn.test/f${i}`, size: 10 }));
+  const favorit = (names: string[]) =>
+    buildIdentityModel({ brand: withSecondaryFamily('Favorit'), fontFiles: library(names) });
+  const filesOf = (m: ReturnType<typeof favorit>) =>
+    m.typography.fonts.find((f) => f.token.family === 'Favorit')?.files.map((f) => f.name) ?? [];
+
+  it('adopts the files that carry the foundry’s mark', async () => {
+    const model = favorit(['ABCFavorit-Regular.otf', 'ABCFavorit-Bold.otf']);
+    expect(filesOf(model)).toEqual(['ABCFavorit-Regular.otf', 'ABCFavorit-Bold.otf']);
+
+    const fetchFontPackage = vi.fn(async () => null);
+    const { report } = await assembleIdentityBundle(model, world({ fetchFontPackage }));
+    expect(report.written.filter((p) => p.startsWith('fonts/favorit/')).map((p) => p.toLowerCase())).toEqual(
+      expect.arrayContaining(['fonts/favorit/abcfavorit-regular.otf', 'fonts/favorit/abcfavorit-bold.otf']),
+    );
+    expect(report.skipped.find((s) => s.label.startsWith('Favorit'))).toBeUndefined();
+    expect(fetchFontPackage).not.toHaveBeenCalledWith('Favorit');
+  });
+
+  it('reads past a packaging tag the same way', () => {
+    expect(filesOf(favorit(['FavoritStd-Book.otf']))).toEqual(['FavoritStd-Book.otf']);
+  });
+
+  it('prefers the files named exactly, when both are there', () => {
+    expect(filesOf(favorit(['Favorit-Regular.otf', 'FavoritPro-Regular.otf']))).toEqual(['Favorit-Regular.otf']);
+  });
+
+  it('never takes a different family that merely shares the word', () => {
+    // Favorit Mono is its own typeface, with or without the foundry's mark.
+    expect(filesOf(favorit(['ABCFavoritMono-Regular.otf', 'Favoriten-Bold.ttf']))).toEqual([]);
+  });
+
+  it('still says there is nothing to include when there truly is nothing', async () => {
+    const { report } = await assembleIdentityBundle(
+      favorit([]),
+      world({ fetchFontPackage: vi.fn(async () => null) }),
+    );
+    expect(report.skipped).toContainEqual({ label: 'Favorit font files', reason: 'unavailable' });
   });
 });

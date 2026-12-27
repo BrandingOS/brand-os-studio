@@ -3,6 +3,7 @@ import { DsEyebrow, DsProgress } from '@/shared/ds';
 import type { MockBrand } from '../data/mockBrand';
 import { STRATEGY_CARDS, contentOf } from '../data/strategyCards';
 import { Check, Plus } from './SetupIcons';
+import { BrandNameHeading } from './BrandNameHeading';
 import {
   PenOrganicIconV2,
   PaletteOrganicIconV2,
@@ -28,6 +29,9 @@ type Props = {
    *  interactive add-button that jumps to the section and opens its add
    *  flow directly, without the user needing to click + on the board. */
   onAdd?: (key: SectionKey) => void;
+  /** Rename the brand from the heading. A rename regenerates the slug
+   *  server-side, so the caller follows the URL. */
+  onRename?: (name: string) => void;
 };
 
 type OrganicIconComponent = ForwardRefExoticComponent<
@@ -54,7 +58,7 @@ type Entry = {
   added: boolean;
 };
 
-export function SetupSidebar({ brand, activeKey, completed, total, onJump, onAdd }: Props) {
+export function SetupSidebar({ brand, activeKey, completed, total, onJump, onAdd, onRename }: Props) {
   const fontSummary = brand.fonts.length === 0
     ? 'Not set'
     : brand.fonts.length === 1
@@ -67,15 +71,6 @@ export function SetupSidebar({ brand, activeKey, completed, total, onJump, onAdd
     : `${brand.websites.length} sites`;
 
   const entries: Entry[] = [
-    // First, because it is what the brand IS. The name was previously only
-    // readable — it rendered as this panel's heading and could be changed
-    // nowhere in Setup at all.
-    {
-      key: 'brand',
-      name: 'Brand',
-      sub: brand.strategy.slogan.trim() || (brand.name.trim() ? 'No slogan' : 'Not set'),
-      added: brand.name.trim().length > 0,
-    },
     { key: 'logo', name: 'Logo', sub: `${brand.logos.length} variants`, added: brand.logos.length > 0 },
     { key: 'colors', name: 'Color', sub: `${brand.colors.core.length + brand.colors.accent.length} colors`, added: brand.colors.core.length > 0 },
     { key: 'fonts', name: 'Typography', sub: fontSummary, added: brand.fonts.length > 0 },
@@ -108,7 +103,7 @@ export function SetupSidebar({ brand, activeKey, completed, total, onJump, onAdd
       <div className="panel-top">
         <div className="panel-heading">
           <DsEyebrow>Brand Setup</DsEyebrow>
-          <h1 className="panel-heading-title">{brand.name}</h1>
+          <BrandNameHeading name={brand.name} onRename={onRename} />
         </div>
         <DsProgress
           value={total === 0 ? 0 : completed / total}

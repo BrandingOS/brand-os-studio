@@ -163,3 +163,27 @@ export function logoRefByRole(
     default: return undefined;
   }
 }
+
+/** Short, no sentence punctuation, fewer than seven words — a label, not prose. */
+export function looksLikeAName(text: string): boolean {
+  if (!text) return false;
+  if (text.length > 40) return false;
+  // Sentence punctuation, parentheses and a hex code are all prose tells.
+  if (/[.!?;:()#]/.test(text)) return false;
+  return text.split(/\s+/).length <= 6;
+}
+
+/**
+ * The name the user gave a variant ("EN", "AR"), or undefined when they gave
+ * none. `LogoRef.description` is the one field the model has for it — but a
+ * description is not always a NAME: onboarding writes a paragraph there, so
+ * only something shaped like a label counts. Setup's tiles and the brand
+ * export both read this, so a variant has one name on screen and in the zip.
+ */
+export function logoVariantName(
+  brand: { logoSystem?: LogoSystemRefs } | undefined,
+  role: LogoRole,
+): string | undefined {
+  const text = logoRefByRole(brand, role)?.description?.trim() ?? '';
+  return looksLikeAName(text) ? text : undefined;
+}

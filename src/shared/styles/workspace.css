@@ -463,6 +463,45 @@
   font-weight: 400;
   margin: 1px 0 0;
 }
+/* Setup — the brand name in the sidebar heading is its rename control.
+ * A pencil says so; editing draws no box, only the caret. */
+[data-workspace] .setup-name-button {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  cursor: text;
+}
+[data-workspace] .setup-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-workspace] .setup-name-pencil {
+  flex: none;
+  color: var(--ds-text-muted);
+  transition: color var(--ds-duration-state) var(--ds-ease);
+}
+[data-workspace] .setup-name-button:hover .setup-name-pencil {
+  color: var(--ds-text);
+}
+[data-workspace] .setup-name-button:focus-visible {
+  border-radius: var(--ds-radius-control);
+  box-shadow: 0 0 0 3px var(--ds-focus-ring);
+}
+[data-workspace] .setup-name-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  caret-color: var(--ds-text);
+}
 [data-workspace] .panel-progress {
   display: flex;
   flex-direction: column;
@@ -841,40 +880,6 @@
   letter-spacing: -0.01em;
   color: var(--ds-text);
 }
-
-/* Build-with-AI: the one TEXT control in a row of icon buttons.
- *
- * It reads as a label rather than a glyph because "Build with AI" is not a
- * thing anyone recognises from an icon, and because the + beside it is the
- * manual way in — the two have to be told apart at a glance. Same height as
- * .section-add so the row stays on one baseline. */
-[data-workspace] .section-ai {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 11px;
-  margin: 0;
-  background: var(--surface-sunken);
-  border: none;
-  border-radius: 8px;
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--ds-text-secondary);
-  cursor: pointer;
-  transition: background 180ms var(--ds-ease), color 180ms var(--ds-ease);
-}
-[data-workspace] .section-ai:hover {
-  background: var(--accent-muted);
-  color: var(--ds-accent);
-}
-[data-workspace] .section-ai:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--ds-focus-ring);
-}
-[data-workspace] .section-ai svg { display: block; width: 13px; height: 13px; }
 
 /* Download variant — same pill, muted icon tint, never widens on hover so
    the + button next to it remains the dominant affordance. */
@@ -3356,7 +3361,7 @@
      `.brand-switcher-name`'s own rule is declared further down this file, so
      an equally specific override up here would lose on source order. */
   [data-workspace] .top-nav-left .brand-switcher-name { display: none; }
-  /* A page with two right-hand actions (Setup: Rebrand with AI · Brand
+  /* A page with two right-hand actions (Setup: Export brand · Brand
      Identity) cannot share a phone's row with the brand switcher — before
      this the two clusters simply overlapped. Wrapping is the honest answer:
      the cluster takes a second line rather than printing on top of the
@@ -3441,9 +3446,12 @@
   font-weight: 600;
   padding: 1.5px 6px;
   border-radius: 999px;
+  /* Concrete, not theme tokens: the chip sits on the TILE's ground, which is
+   * the fixed light swatch from groundFor() in either theme. Tokens flipped the
+   * text to near-white in dark mode, on a white chip. */
   background: rgba(255, 255, 255, 0.92);
-  color: var(--ds-text-secondary, #55534b);
-  border: 1px solid var(--ds-border, #e6e4dd);
+  color: #55534b;
+  border: 1px solid #e6e4dd;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   pointer-events: none;
@@ -3472,7 +3480,7 @@
 }
 [data-workspace] .logo-tile-name.is-picker svg { width: 9px; height: 9px; opacity: 0.7; transition: transform 150ms var(--ds-ease); }
 [data-workspace] .logo-tile-name.is-picker:hover,
-[data-workspace] .logo-tile-name.is-picker.is-open { border-color: var(--ds-border-strong); color: var(--ds-text); background: #fff; }
+[data-workspace] .logo-tile-name.is-picker.is-open { border-color: #d8d5cc; color: #16161a; background: #fff; }
 [data-workspace] .logo-tile.is-dark .logo-tile-name.is-picker:hover,
 [data-workspace] .logo-tile.is-dark .logo-tile-name.is-picker.is-open { background: rgba(20, 20, 22, 0.95); color: #fff; border-color: rgba(255, 255, 255, 0.4); }
 [data-workspace] .logo-tile-name.is-picker.is-open svg { transform: rotate(180deg); }
@@ -4611,62 +4619,3 @@
   color: var(--ds-text-muted);
 }
 
-/* ============================================================
- * Setup — the Brand section (name + slogan)
- *
- * Two plain text fields. Everything visual comes from --ds-* so this
- * matches the rest of the Studio chrome rather than inventing a look;
- * the only thing local about it is the two-column layout.
- * ============================================================ */
-[data-workspace] .brand-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 18px 24px;
-}
-[data-workspace] .brand-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-[data-workspace] .brand-field-label {
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ds-text-muted);
-}
-[data-workspace] .brand-field-input {
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-control);
-  background: var(--ds-surface);
-  color: var(--ds-text);
-  font-family: inherit;
-  font-size: 14px;
-  line-height: 1.4;
-  transition:
-    border-color 150ms var(--ds-ease),
-    box-shadow 150ms var(--ds-ease);
-}
-[data-workspace] .brand-field-input::placeholder {
-  color: var(--ds-text-placeholder);
-}
-[data-workspace] .brand-field-input:hover:not(:disabled) {
-  border-color: var(--ds-border-strong);
-}
-[data-workspace] .brand-field-input:focus {
-  outline: none;
-  border-color: var(--ds-focus-border);
-  box-shadow: 0 0 0 3px var(--ds-focus-ring);
-}
-[data-workspace] .brand-field-input:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-[data-workspace] .brand-field-hint {
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--ds-text-muted);
-}

@@ -197,9 +197,21 @@ describe('what the sections say', () => {
     expect(first.cmyk).toBe('0, 20, 100, 0');
   });
 
-  it('resolves logo variants through the canonical refs', () => {
-    expect(model.logo.variants.map((v) => v.def.label)).toEqual(['Primary', 'Brand Icon']);
+  it('resolves logo variants through the canonical refs, named as Setup names them', () => {
+    // Setup's tile calls the iconmark "Icon"; the export used to say "Brand Icon".
+    expect(model.logo.variants.map((v) => v.def.label)).toEqual(['Primary', 'Icon']);
     expect(model.hero.logo?.url).toBe('primary.svg');
+  });
+
+  it('uses the name the user gave a variant in Setup, and ignores prose', () => {
+    const brand = rich();
+    brand.logoSystem = {
+      ...brand.logoSystem,
+      primary: { assetId: 'a1', description: 'EN' },
+      iconmark: { assetId: 'a2', description: 'The mark is drawn from a single stroke, never recoloured.' },
+    };
+    const labels = buildIdentityModel({ brand }).logo.variants.map((v) => v.def.label);
+    expect(labels).toEqual(['EN', 'Icon']);
   });
 
   it('carries the usage rules the brand actually recorded', () => {

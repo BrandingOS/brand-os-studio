@@ -70,3 +70,6 @@ src/features/tools/3d-logo-studio/__tests__/__screenshots__/
 /.audit/
 dist-build-intent/
 .build-intent-cache/
+
+# brand-vision: local classifier, dataset and venv — never pushed
+/brand-vision/

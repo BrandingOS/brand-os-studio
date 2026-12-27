@@ -120,6 +120,16 @@ export function Edit({ size = 24, className }: IconProps) {
   );
 }
 
+/** A bare pencil — "this text can be edited", without the frame of `Edit`. */
+export function Pencil({ size = 14, className }: IconProps) {
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 24 24" {...baseProps} aria-hidden="true">
+      <path d="M17 3a2.85 2.85 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+      <path d="m15 5 4 4" />
+    </svg>
+  );
+}
+
 export function Bell({ size = 24, className }: IconProps) {
   return (
     <svg className={className} width={size} height={size} viewBox="0 0 24 24" {...baseProps} aria-hidden="true">

@@ -38,4 +38,26 @@ describe('a variant name the user gave survives the round trip', () => {
     expect(back.logos.find((l) => l.role === 'wordmark')!.label).toBe('RAQM-LOGO-AR');
     expect(back.logos.find((l) => l.role === 'primary')!.label).toBe('Primary');
   });
+
+  it('saves a rename on a brand whose logo files have not changed', () => {
+    // The first test starts from a brand with no legacy logo urls, so its save
+    // moves files as well. A brand Setup has saved before has them settled —
+    // then a rename moves NO file, and it used to be dropped as "no change".
+    const first = base();
+    const settled = { ...first, ...mockBrandToPatch(brandToMockBrand(first), first) } as Brand;
+    expect(mockBrandToPatch(brandToMockBrand(settled), settled).logoSystem).toBeUndefined();
+
+    const mock = brandToMockBrand(settled);
+    const renamed = {
+      ...mock,
+      logos: mock.logos.map((l) => (l.role === 'wordmark' ? { ...l, label: 'EN' } : l)),
+    };
+    const patch = mockBrandToPatch(renamed, settled);
+    expect(patch.logoSystem?.wordmark?.description).toBe('EN');
+
+    const reloaded = { ...settled, ...patch } as Brand;
+    expect(brandToMockBrand(reloaded).logos.find((l) => l.role === 'wordmark')!.label).toBe('EN');
+    // …and once saved, the same board is not written again.
+    expect(mockBrandToPatch(brandToMockBrand(reloaded), reloaded).logoSystem).toBeUndefined();
+  });
 });

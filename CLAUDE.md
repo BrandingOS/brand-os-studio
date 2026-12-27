@@ -1191,6 +1191,18 @@ Rules that bind:
   (`identityModel → libraryFilesFor`, matched by `parseFontName` family key).
   Brands onboarded before uploaded fonts carried their files have them in the
   Library as documents; they go to `fonts/<family>/` and leave Documents.
+  The exact name wins; failing that, both sides are compared without a foundry
+  mark or packaging tag (`looseFamilyKey`: `ABCFavorit-Regular.otf` belongs to
+  "Favorit", `FavoritStd` too — "Favorit Mono" does not).
+- **A missing piece says why and what to do** (`BundleSkip.detail`,
+  `explainSkip` — the toast and the README print the same sentence). "Icons —
+  could not be generated" used to cover three different things: the renderer
+  chunk never loaded (a page open across a deploy or a dev-server re-optimise:
+  *reload*), the icon font dropped (*export again*), and names the library does
+  not have. The icon step tries ONCE more for the first two (`ICON_RETRY_MS`),
+  never for the third, and the renderer's error is logged, not swallowed.
+  `renderIconSet` forgets "font not found" between runs — only a parsed font is
+  kept for the session.
 - **Never `canvas.toBlob` in a batch — `shared/utils/canvasBlob.ts`.** On the
   main thread Chromium encodes PNG/JPEG in IDLE time, and
   `OffscreenCanvas.convertToBlob` and `willReadFrequently` do not change that
@@ -2611,6 +2623,13 @@ cards and nothing else — so the rules that keep them together:
 
 ### Brand Strategy — built with the user's own AI (2026-08-22)
 
+**The "Build with AI" import was ARCHIVED 2026-12-02 at the user's request** —
+the button (Setup's Brand Strategy header and the Brand Kit strategy panel),
+`StrategyImportModal` and `parseStrategyBrief` now live in
+`archive/strategy-build-with-ai/`. `strategyPrompt.ts` stays live only for
+`buildSectionPrompt` (the `+` flow's AI help). The notes below describe the
+archived import.
+
 The section has **two ways in, side by side in its header**: `+` is manual
 (unchanged — every card still opens `StrategyEditorModal`), and **Build with AI**
 opens `StrategyImportModal`. Get the prompt, run it in ChatGPT/Claude/anything,
@@ -2692,7 +2711,14 @@ paste the reply, tick what to keep.
 - Tests: `setup/strategy/__tests__/*` (39) and
   `setup/components/__tests__/StrategyImportModal.browser.test.tsx` (14).
 
-### Rebrand with AI — the whole brand from one prompt (2026-08-24)
+### Rebrand with AI — the whole brand from one prompt (2026-08-24) — ARCHIVED
+
+**Archived 2026-12-02 at the user's request.** The Setup button and modal are
+gone from the app; the code, its tests and the spec now live in
+`archive/rebrand-with-ai/` (same relative paths, outside `src/`, so they are
+neither built nor tested). The notes below describe the archived code. The
+icon suggester (`brand-kit/data/suggestIcons.ts`) stays live — the Brand Kit
+uses it.
 
 **Everything except the logo.** A ghost pill in Setup's top bar ("Rebrand with
 AI") opens `RebrandModal`: an optional direction box ("what's changing?"),
@@ -2988,3 +3014,5 @@ Be concise. Short, direct answers — no long explanations, no detail dumps,
 no restating what was just done at length. A few lines is the default; give
 detail only when asked for it or when the task genuinely can't be reported
 in less.
+
+This project keeps a nomiss map in map/ at the repository root. Before any work, use the nomiss skill: `nomiss path` prints where it is installed; read skills/nomiss/SKILL.md there and follow it.

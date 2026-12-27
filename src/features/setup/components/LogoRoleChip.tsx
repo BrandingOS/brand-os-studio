@@ -8,7 +8,7 @@
  * the variant cards. This is the same interaction, in Setup, on Setup's own
  * option styling (`logo-variant-option`, the "Add logo variant" cards).
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ADDABLE_LOGO_ROLES } from '@/shared/brand/logoRoles';
 import { VariantMark } from './AddLogoVariantModal';
@@ -28,16 +28,23 @@ interface Props {
 
 export function LogoRoleChip({ label, currentId, onPick, onRename }: Props) {
   const [open, setOpen] = useState(false);
-  const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(label);
+  const inputRef = useRef<HTMLInputElement>(null);
   const commitRename = () => {
     const next = draft.trim();
-    setRenaming(false);
     if (next && next !== label) onRename?.(next);
     setOpen(false);
   };
+  const changed = draft.trim() !== '' && draft.trim() !== label;
   return (
-    <Popover open={open} onOpenChange={(o) => { setOpen(o); if (!o) setRenaming(false); }}>
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        // Every opening starts from the name the tile shows now.
+        if (o) setDraft(label);
+      }}
+    >
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -63,42 +70,40 @@ export function LogoRoleChip({ label, currentId, onPick, onRename }: Props) {
         className="logo-role-pop"
         data-logo-role-picker
         onClick={(e) => e.stopPropagation()}
+        // The name field is live the moment the picker opens, with the current
+        // name selected, so typing replaces it — no "Rename" click first
+        // (owner request 2026-12-02).
+        onOpenAutoFocus={(e) => {
+          if (!onRename) return;
+          e.preventDefault();
+          inputRef.current?.focus();
+          inputRef.current?.select();
+        }}
       >
         <div className="logo-role-pop-title">Which variant is this?</div>
         {onRename && (
           <div className="logo-role-rename" data-logo-role-rename>
-            {renaming ? (
-              <>
-                <input
-                  className="logo-role-rename-input"
-                  autoFocus
-                  value={draft}
-                  maxLength={24}
-                  placeholder="Variant name"
-                  data-logo-role-rename-input
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === 'Enter') commitRename();
-                    if (e.key === 'Escape') setRenaming(false);
-                  }}
-                />
-                <button type="button" className="logo-role-rename-btn is-primary" onClick={commitRename}>Save</button>
-                <button type="button" className="logo-role-rename-btn" onClick={() => setRenaming(false)}>Cancel</button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="logo-role-rename-btn is-link"
-                data-logo-role-rename-open
-                onClick={() => {
-                  setDraft(label);
-                  setRenaming(true);
-                }}
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
-                Rename “{label}”
-              </button>
+            <input
+              ref={inputRef}
+              className="logo-role-rename-input"
+              aria-label="Variant name"
+              value={draft}
+              maxLength={24}
+              placeholder="Variant name"
+              data-logo-role-rename-input
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitRename();
+                  return;
+                }
+                // Escape falls through to the popover, which closes it unsaved.
+                if (e.key !== 'Escape') e.stopPropagation();
+              }}
+            />
+            {changed && (
+              <button type="button" className="logo-role-rename-btn is-primary" onClick={commitRename}>Save</button>
             )}
           </div>
         )}

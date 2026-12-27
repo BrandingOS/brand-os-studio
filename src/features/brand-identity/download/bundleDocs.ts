@@ -42,6 +42,13 @@ export interface BundleSkip {
    * `not-rendered` — the file is there, a derived version of it is not.
    */
   reason: 'unreachable' | 'unavailable' | 'not-rendered';
+  /**
+   * Why, and what to do about it, when that is known. "Could not be generated"
+   * on its own left the reader with nothing to try: the same four words meant
+   * a page that needed reloading, a font that dropped in transit, and a name
+   * the library does not have.
+   */
+  detail?: string;
 }
 
 export const SKIP_EXPLANATION: Record<BundleSkip['reason'], string> = {
@@ -49,6 +56,12 @@ export const SKIP_EXPLANATION: Record<BundleSkip['reason'], string> = {
   unavailable: 'no files to include — not uploaded, and not on Google Fonts',
   'not-rendered': 'could not be generated',
 };
+
+/** One omission as a sentence — the toast and the README print the same one. */
+export function explainSkip(skip: BundleSkip): string {
+  const said = `${skip.label} — ${SKIP_EXPLANATION[skip.reason]}`;
+  return skip.detail ? `${said}: ${skip.detail}` : said;
+}
 
 // ── The export palette ────────────────────────────────────────────────────
 
@@ -389,7 +402,7 @@ export function readme(model: IdentityModel, manifest: BundleManifest, skipped: 
   // A zip that knows what it is missing. The person who receives this file was
   // not there to see the warning on the screen that exported it.
   if (skipped.length > 0) {
-    lines.push('NOT INCLUDED', ...skipped.map((s) => `  ${s.label} — ${SKIP_EXPLANATION[s.reason]}`), '');
+    lines.push('NOT INCLUDED', ...skipped.map((s) => `  ${explainSkip(s)}`), '');
   }
   return lines.join('\n');
 }
